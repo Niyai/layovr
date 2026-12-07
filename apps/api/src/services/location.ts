@@ -168,6 +168,11 @@ export async function saveGeo(
   const plan = venue.plan as PlanMeta;
   const next: PlanMeta = { ...plan, canvas: { ...plan.canvas, geo: { points, approximate } } };
   await ctx.db.query("update venues set plan = $2 where id = $1", [venueId, JSON.stringify(next)]);
+  // Keep an unpublished draft in step, so publishing it doesn't undo the calibration.
+  await ctx.db.query("update venues set plan_draft = jsonb_set(plan_draft, '{canvas,geo}', $2::jsonb) where id = $1 and plan_draft is not null", [
+    venueId,
+    JSON.stringify({ points, approximate }),
+  ]);
   // Re-place everyone already on the map.
   for (const [table, key] of [["runner_locations", "runner_id"], ["buyer_locations", "order_id"], ["vendor_locations", "vendor_id"]] as const) {
     const locs = await ctx.db.query(`select * from ${table} where venue_id = $1`, [venueId]);

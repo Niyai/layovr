@@ -14,6 +14,7 @@ const TAGS: { name: string; description: string }[] = [
   { name: "Venue plan", description: "The event map in the layovr-plan/1 standard: floors, areas, QR spots, entrances." },
   { name: "Venue library", description: "Starting plans for popular Lagos venues and generic layouts." },
   { name: "Vendors", description: "Stalls and menus, and self-service invite links for vendors." },
+  { name: "Editor links", description: "A Layovr page where an event's venue plan and seating can be edited, saved and published without a login. Plan and seating calls made with an API key return one as `editor`." },
   { name: "Seating", description: "Tickets with seats (imported from your ticketing system), check-in, and guests' seat change requests." },
   { name: "Guests", description: "What a guest's phone uses: find my seat, friend groups, ask to change seats." },
   { name: "Staff", description: "Runners, dispatchers, on-site admins and menu capture staff." },
@@ -37,6 +38,8 @@ const SECURITY: Record<Access, Record<string, string[]>[] | undefined> = {
   staff: [{ staffSession: [] }],
   invite: [],
   webhook: [{ flutterwaveHash: [] }],
+  // The editor link token in the path is the credential.
+  link: [],
 };
 
 function schema(s: z.ZodTypeAny) {

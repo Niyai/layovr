@@ -96,7 +96,7 @@ as an MCP tool unless stated otherwise.
 | ID | Requirement | P |
 | --- | --- | --- |
 | MCP-1 | **(built with API keys; OAuth 2.1 not yet)** Remote MCP server over Streamable HTTP, authorised with OAuth 2.1 as the MCP authorization spec requires, mapping to the same partner scopes as API keys. | P0 |
-| MCP-2 | **(built: 26 tools)** One tool per capability in sections 4.3–4.11, named `<area>_<verb>` (list in §5). Tool inputs reuse the API's zod schemas, so tools, API and docs never drift. | P0 |
+| MCP-2 | **(built: 27 tools)** One tool per capability in sections 4.3–4.11, named `<area>_<verb>` (list in §5). Tool inputs reuse the API's zod schemas, so tools, API and docs never drift. | P0 |
 | MCP-3 | **(built)** Any tool that changes live state requires `confirm: true` after a preview. The default call returns a dry run describing what would change (same pattern as plan import). Applies to: applying plans, blocking entrances, publishing menus, refunds, deactivating runners. | P0 |
 | MCP-4 | **(built)** Read-only resources: `plan://{venue}` (the plan file), `menu://{store}`, `order://{id}` (partner-scoped). | P1 |
 | MCP-5 | **(built: set_up_my_event)** Guided prompts for non-technical users: "Map my venue" (interview → generated plan → dry run), "Onboard a store", "Set up an event day". | P1 |
@@ -120,6 +120,8 @@ as an MCP tool unless stated otherwise.
 | MAP-11 | Routing: walking graph between areas via doors/stairs/lifts, walking times per edge, auto-ETA, and re-routing around blocked markers. | P2 |
 | MAP-12 | Crowd map: orders and scans per area over time, exportable for organisers. | P1 |
 | MAP-13 | **(built)** Place a plan on the real map by eye: drag, turn and size its outline over Google satellite imagery; saved as approximate GPS points until calibrated on site. | P0 |
+| MAP-15 | **(built)** Editor links: a Layovr page where anyone with the link edits, saves and publishes one event's venue plan and seating, no login. Made by a write API key, MCP (`editor_link`) or the dashboard; plan and seating calls made with a key return one as `editor`. Signed (HMAC of the link id), 7 days by default (1–30), revocable, dead once its key or user is revoked; saves are audited as the key or user (channel `link`). Embeddable in an iframe on the origins named on the link only (CSP frame-ancestors); no referrer leaves the page. | P1 |
+| MAP-14 | **(built)** Save as you go: plan and seating edits autosave to a server-side draft. Draft events apply each change that passes the checks; live events keep the draft until the organiser publishes (or discards) it. The new-event wizard creates a draft event at step 1, saves every step and resumes from "Continue setup". | P0 |
 
 **Airport-specific (P1 unless stated):**
 
@@ -237,6 +239,11 @@ Guidance is relational: from the gate a ticket was scanned at (or a sign the gue
 | SEAT-4 | **(built)** Seat change requests: a specific seat, any seat in a block, or next to friends. Organisers (dashboard, MCP) and on-site admin/dispatch (/seats) approve with a suggested free seat, or decline with a note. Optional automatic approval for free seats at the same ticket type. Paid upgrades not yet. | P1 |
 | SEAT-5 | **(built)** Friends at the event by group link (no contacts): members see first names and blocks; exact seats only when each friend allows it. Contact matching waits for a native app. | P2 |
 | SEAT-6 | Paid upgrades between ticket types (Flutterwave), guest-to-guest swaps, and offline check-in scanning. | P2 |
+| SEAT-7 | **(built)** Visual seat block editor: drag to move, resize and turn blocks; right-click (long-press on phones) to insert, delete or rename rows, add or take seats off a row, add aisles across or between seats, mark wheelchair spaces, duplicate or delete blocks; undo/redo; zoom to block, area or floor; full screen. | P1 |
+| SEAT-8 | **(built)** Blocks belong to one area on one floor: picking an area highlights it, a block can't be dragged out of it, and choosing (or dropping onto) another area moves the block inside that one. A block on a different floor from its area is an error. | P1 |
+| SEAT-10 | **(built)** Stages as their own plan markers (`stage`): blocks connect to one (`stage` on the block), several can share it, curved rows are centred on it and straight rows turn to face it; a block's distance from its stage is set directly. Moving a stage moves its blocks; new and copied blocks never make a stage of their own. | P1 |
+| SEAT-11 | **(built)** Testing scans without deploying: `npm run dev:https` (self-signed certificate) for phone cameras on the local network, "Scan a photo instead" in every scanner, and each ticket's barcode as a QR in the dashboard. | P1 |
+| SEAT-9 | **(built)** Seat-level detail: odd-only or even-only numbering, seats that don't exist (pillars, camera positions), cross aisles, turned blocks; tickets that no longer match a seat are counted on every save. | P1 |
 
 ### 4.11 Hardware integration
 

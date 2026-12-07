@@ -8,7 +8,8 @@ dist/
 *.log
 .DS_Store
 
-# local database (PGlite) and secrets
+# local database (PGlite), dev certificates and secrets
+.certs/
 apps/api/.data/
 .env
 .env.*

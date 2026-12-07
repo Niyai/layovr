@@ -6,6 +6,8 @@ import { FloorPlan } from "@/components/FloorPlan";
 import { useGpsCalibration } from "@/components/GpsCalibration";
 import { PlaceSearch, type PickedPlace } from "@/components/PlaceSearch";
 import { PlanEditor } from "@/components/PlanEditor";
+import { SaveStatusLine } from "./Drafts";
+import { EditorLinks } from "./EditorLinks";
 import { PlaceOnMap } from "./PlaceOnMap";
 import { QrImage } from "@/components/QrImage";
 import { Field, Money } from "@/components/ui-bits";
@@ -13,8 +15,12 @@ import {
   papi,
   refresh,
   usePlan,
+  usePlanAutosave,
+  usePlanDraft,
   useStaff,
   useVendors,
+  type DraftSaveResult,
+  type DraftState,
   type EventDetail,
   type PlanSaveResult,
   type TeamMember,
@@ -144,26 +150,23 @@ export function OverviewTab({ event }: { event: EventDetail }) {
 
 /* ------------------------------------------------------------------ plan */
 
-export function PlanTab({ event }: { event: EventDetail }) {
+export function PlanTab({ event, reload }: { event: EventDetail; reload: () => void }) {
   const plan = usePlan(event.id);
-  if (!plan.data) return <p>Loading the plan…</p>;
-  return <PlanTabLoaded event={event} plan={plan.data} />;
+  const draft = usePlanDraft(event.id);
+  if (!plan.data || !draft.data) return <p>Loading the plan…</p>;
+  return <PlanTabLoaded event={event} plan={plan.data} draft={draft.data} reload={reload} />;
 }
 
-function PlanTabLoaded({ event, plan }: { event: EventDetail; plan: VenuePlan }) {
+function PlanTabLoaded({ event, plan, draft, reload }: { event: EventDetail; plan: VenuePlan; draft: DraftState; reload: () => void }) {
+  const autosave = usePlanAutosave(event.id);
   const floor = planAsFloor(event, plan);
   const cal = useGpsCalibration(floor.venue, async (points) => {
     const r = await papi<{ residualM: number[] }>(`/partner/events/${event.id}/plan/geo`, { method: "PATCH", body: { points } });
     await refresh(["events", event.id]);
     return r;
   });
-  const save = async (next: VenuePlan): Promise<PlanSaveResult> => {
-    const r = await papi<PlanSaveResult>(`/partner/events/${event.id}/plan?prune=1`, { method: "PUT", body: next });
-    await refresh(["events"]);
-    return r;
-  };
   const download = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(plan, null, 2)], { type: "application/json" }));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(draft.plan, null, 2)], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `${event.code.toLowerCase()}.plan.json`;
@@ -173,9 +176,16 @@ function PlanTabLoaded({ event, plan }: { event: EventDetail; plan: VenuePlan })
 
   return (
     <div className="grid gap-6">
-      <PlanEditor key={JSON.stringify(plan).length} initial={plan} tracingUrl={event.floorPlanUrl} onSave={save} />
+      <PlanEditor
+        initial={draft.plan}
+        tracingUrl={event.floorPlanUrl}
+        onChange={autosave.save}
+        status={<SaveStatusLine event={event} status={autosave.status} draft={draft} />}
+      />
 
       <PlaceOnMap event={event} plan={plan} />
+
+      <EditorLinks event={event} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="card-pop grid h-fit gap-2 bg-card p-5">
@@ -236,10 +246,15 @@ function PlanTabLoaded({ event, plan }: { event: EventDetail; plan: VenuePlan })
                       toast.error(dry.errors[0] ?? "That file has problems");
                       return;
                     }
-                    if (!window.confirm(`Replace the plan with ${file.name}? Areas and spots not in the file are removed.`)) return;
-                    await save({ ...next, venue: { ...next.venue, code: event.code } });
-                    await refresh(["events", event.id, "plan"]);
-                    toast.success("Plan replaced");
+                    const live = event.status === "live";
+                    if (!window.confirm(`Replace the plan with ${file.name}? Areas and spots not in the file are removed${live ? " when you publish" : ""}.`)) return;
+                    const r = await papi<DraftSaveResult>(`/partner/events/${event.id}/plan/draft`, {
+                      method: "PUT",
+                      body: { ...next, venue: { ...next.venue, code: event.code } },
+                    });
+                    await refresh(["events", event.id], ["events"]);
+                    reload();
+                    toast.success(r.published ? "Plan replaced" : "Plan replaced in your draft. Publish to show it to guests.");
                   } catch (x) {
                     err(x);
                   }

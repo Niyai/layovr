@@ -1,23 +1,42 @@
 import { distanceM, type VenuePlanInput } from "@layovr/shared";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { RequirePartner } from "@/components/DashboardChrome";
 import { PlaceSearch, type PickedPlace } from "@/components/PlaceSearch";
 import { PlanPreview } from "@/components/PlanPreview";
 import { Field } from "@/components/ui-bits";
-import { papi, refresh, useTemplates, type EventDetail, type VenueTemplate } from "@/lib/partnerApi";
+import { papi, refresh, useEvent, useTemplates, type EventDetail, type VenueTemplate } from "@/lib/partnerApi";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/dashboard/events/new")({
+  // id = a draft event whose setup isn't finished yet.
+  validateSearch: (s) => z.object({ id: z.string().max(64).optional() }).parse(s),
   head: () => ({ meta: [{ title: "New event · Layovr partners" }] }),
-  component: () => <RequirePartner>{() => <NewEvent />}</RequirePartner>,
+  component: () => <RequirePartner>{() => <NewEventPage />}</RequirePartner>,
 });
 
 const STEPS = ["Event", "Location", "Venue plan", "Deliveries", "Review"] as const;
 
 type PlanStart = { kind: "template"; code: string } | { kind: "upload"; name: string; plan: unknown } | { kind: "blank" };
+
+const startKey = (s: PlanStart) => (s.kind === "template" ? `template:${s.code}` : s.kind === "upload" ? `upload:${s.name}` : "blank");
+
+/** The plan an event already has, as a wizard choice. */
+function startOf(e: EventDetail | undefined): PlanStart {
+  if (!e?.templateCode || e.templateCode === "BLANK") return { kind: "blank" };
+  if (e.templateCode === "UPLOAD") return { kind: "upload", name: "your plan file", plan: null };
+  return { kind: "template", code: e.templateCode };
+}
+
+/** An ISO time as a datetime-local value. */
+const localInput = (iso: string | null) => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
 
 const QUALITY: Record<VenueTemplate["dataQuality"], string> = {
   measured: "Published dimensions",
@@ -25,19 +44,41 @@ const QUALITY: Record<VenueTemplate["dataQuality"], string> = {
   schematic: "Drawn from venue signage",
 };
 
-function NewEvent() {
+function NewEventPage() {
+  const { id } = Route.useSearch();
+  return id ? <ResumeEvent key={id} id={id} /> : <NewEvent />;
+}
+
+function ResumeEvent({ id }: { id: string }) {
+  const existing = useEvent(id);
+  if (existing.isError) return <p className="p-8">That event wasn't found.</p>;
+  if (!existing.data) return <p className="p-8">Loading…</p>;
+  return <NewEvent key={id} existing={existing.data} />;
+}
+
+/**
+ * The new-event wizard. The event is created as a draft after the first step and
+ * every step after that saves to it, so the organiser can stop at any point and
+ * carry on later (from any device) via "Continue setup" on the dashboard.
+ */
+function NewEvent({ existing }: { existing?: EventDetail }) {
   const navigate = useNavigate();
   const templates = useTemplates();
-  const [step, setStep] = useState(0);
-  const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [startsAt, setStartsAt] = useState("");
-  const [endsAt, setEndsAt] = useState("");
-  const [place, setPlace] = useState<PickedPlace | null>(null);
-  const [start, setStart] = useState<PlanStart>({ kind: "blank" });
-  const [mode, setMode] = useState<"own_runners" | "layovr_runners">("own_runners");
-  const [runnersNeeded, setRunnersNeeded] = useState(4);
-  const [note, setNote] = useState("");
+  const [event, setEvent] = useState<EventDetail | undefined>(existing);
+  const [step, setStep] = useState(existing?.setupStep ?? 0);
+  const [reached, setReached] = useState(existing?.setupStep ?? 0);
+  const [name, setName] = useState(existing?.name ?? "");
+  const [code, setCode] = useState(existing?.code ?? "");
+  const [startsAt, setStartsAt] = useState(localInput(existing?.startsAt ?? null));
+  const [endsAt, setEndsAt] = useState(localInput(existing?.endsAt ?? null));
+  const [place, setPlace] = useState<PickedPlace | null>(
+    existing && existing.lat !== null && existing.lng !== null ? { address: existing.address ?? "", lat: existing.lat, lng: existing.lng } : null,
+  );
+  const [start, setStart] = useState<PlanStart>(startOf(existing));
+  const [applied, setApplied] = useState(startKey(startOf(existing)));
+  const [mode, setMode] = useState<"own_runners" | "layovr_runners">(existing?.deliveryMode ?? "own_runners");
+  const [runnersNeeded, setRunnersNeeded] = useState(existing?.runnerRequest.runnersNeeded ?? 4);
+  const [note, setNote] = useState(existing?.runnerRequest.note ?? "");
   const [busy, setBusy] = useState(false);
 
   const preview = useQuery({
@@ -55,25 +96,74 @@ function NewEvent() {
 
   const canNext = [name.trim().length >= 3 && (!endsAt || !startsAt || endsAt >= startsAt), true, true, mode === "own_runners" || runnersNeeded > 0, true][step];
 
-  const create = async () => {
+  const patch = (id: string, body: Record<string, unknown>) => papi<EventDetail>(`/partner/events/${id}`, { method: "PATCH", body });
+
+  /** Saves what's on the current step to the draft event (creating it on the first step). */
+  const saveStep = async (advance: boolean): Promise<EventDetail> => {
+    // Where "Continue setup" picks up: the next step, or this one when stopping here.
+    const progress = Math.max(advance ? Math.min(step + 1, STEPS.length - 1) : step, reached);
+    if (step === 0) {
+      const dates = {
+        startsAt: startsAt ? new Date(startsAt).toISOString() : null,
+        endsAt: endsAt ? new Date(endsAt).toISOString() : null,
+      };
+      if (!event) {
+        const e = await papi<EventDetail>("/partner/events", {
+          body: {
+            name: name.trim(),
+            ...(code.trim() ? { code: code.trim().toUpperCase() } : {}),
+            ...(dates.startsAt ? { startsAt: dates.startsAt } : {}),
+            ...(dates.endsAt ? { endsAt: dates.endsAt } : {}),
+            deliveryMode: "own_runners",
+            setupStep: progress,
+          },
+        });
+        // The address now points at this draft, so a reload carries on from here.
+        void navigate({ to: "/dashboard/events/new", search: { id: e.id }, replace: true });
+        return e;
+      }
+      return patch(event.id, { name: name.trim(), ...dates, setupStep: progress });
+    }
+    const e = event!;
+    if (step === 1) return patch(e.id, { ...(place ? { location: place } : {}), setupStep: progress });
+    if (step === 2) {
+      if (startKey(start) !== applied && !(start.kind === "upload" && start.plan === null)) {
+        await papi<EventDetail>(`/partner/events/${e.id}/plan/start`, {
+          body: start.kind === "template" ? { templateCode: start.code } : start.kind === "upload" ? { plan: start.plan } : {},
+        });
+        setApplied(startKey(start));
+      }
+      return patch(e.id, { setupStep: progress });
+    }
+    if (step === 3) {
+      const updated = await patch(e.id, { deliveryMode: mode, setupStep: progress });
+      const rr = updated.runnerRequest;
+      if (mode === "layovr_runners" && (rr.status === "none" || rr.status === "declined" || rr.runnersNeeded !== runnersNeeded || (rr.note ?? "") !== note.trim())) {
+        return papi<EventDetail>(`/partner/events/${e.id}/runner-request`, { body: { runnersNeeded, ...(note.trim() ? { note: note.trim() } : {}) } });
+      }
+      return updated;
+    }
+    return e;
+  };
+
+  const run = async (then: "next" | "leave" | "finish") => {
     setBusy(true);
     try {
-      const e = await papi<EventDetail>("/partner/events", {
-        body: {
-          name: name.trim(),
-          ...(code.trim() ? { code: code.trim().toUpperCase() } : {}),
-          ...(startsAt ? { startsAt: new Date(startsAt).toISOString() } : {}),
-          ...(endsAt ? { endsAt: new Date(endsAt).toISOString() } : {}),
-          ...(place ? { location: place } : {}),
-          ...(start.kind === "template" ? { templateCode: start.code } : {}),
-          ...(start.kind === "upload" ? { plan: start.plan } : {}),
-          deliveryMode: mode,
-          ...(mode === "layovr_runners" ? { runnersNeeded, ...(note.trim() ? { runnerRequestNote: note.trim() } : {}) } : {}),
-        },
-      });
+      let e = await saveStep(then !== "leave");
+      if (then === "finish") e = await patch(e.id, { setupStep: null });
+      setEvent(e);
       await refresh(["events"]);
-      toast.success(`${e.name} created as a draft`);
-      void navigate({ to: "/dashboard/events/$eventId", params: { eventId: e.id }, search: { tab: "plan" } });
+      if (then === "finish") {
+        toast.success(`${e.name} is set up as a draft`);
+        void navigate({ to: "/dashboard/events/$eventId", params: { eventId: e.id }, search: { tab: "plan" } });
+      } else if (then === "leave") {
+        toast.success("Saved. Carry on any time from your events.");
+        void navigate({ to: "/dashboard" });
+      } else {
+        const next = Math.min(step + 1, STEPS.length - 1);
+        setStep(next);
+        setReached((r) => Math.max(r, next));
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
@@ -85,17 +175,27 @@ function NewEvent() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6">
-      <h1 className="text-3xl font-extrabold">New event</h1>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-3xl font-extrabold">{event ? event.name : "New event"}</h1>
+        {event && (
+          <p className="text-sm font-semibold" aria-live="polite">
+            ✓ Draft saved ·{" "}
+            <Link to="/dashboard" className="underline">
+              finish later
+            </Link>
+          </p>
+        )}
+      </div>
       <ol className="mt-4 flex flex-wrap gap-2" aria-label="Steps">
         {STEPS.map((s, i) => (
           <li key={s}>
             <button
               type="button"
-              disabled={i > step}
+              disabled={i > reached || busy}
               onClick={() => setStep(i)}
               className={cn(
                 "rounded-full border-2 border-ink px-3 py-1 text-sm font-bold",
-                i === step ? "bg-sun" : i < step ? "bg-mint" : "bg-card opacity-60",
+                i === step ? "bg-sun" : i <= reached ? "bg-mint" : "bg-card opacity-60",
               )}
             >
               {i + 1}. {s}
@@ -112,7 +212,8 @@ function NewEvent() {
             </Field>
             <Field label="Event code" hint="Staff type this to sign in. Leave blank to make one from the name.">
               <input
-                className="field font-mono uppercase"
+                className="field font-mono uppercase disabled:opacity-60"
+                disabled={Boolean(event)}
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ""))}
                 maxLength={24}
@@ -196,7 +297,10 @@ function NewEvent() {
                 See the file format
               </a>
             </div>
-            {start.kind === "upload" && <p className="text-sm font-bold">📄 {start.name} will be checked when you create the event.</p>}
+            {start.kind === "upload" && start.plan !== null && <p className="text-sm font-bold">📄 {start.name} will be checked when you press Next.</p>}
+            {event && startKey(start) !== applied && (
+              <p className="text-sm">Pressing Next replaces this event's current plan{event.counts.areas ? " and anything you've drawn on it" : ""}.</p>
+            )}
             {preview.data && start.kind === "template" && (
               <figure className="rounded-2xl border-2 border-ink bg-card p-3">
                 <PlanPreview plan={preview.data.plan} className="mx-auto max-h-72 w-full" />
@@ -255,7 +359,7 @@ function NewEvent() {
 
         {step === 4 && (
           <div className="grid gap-2">
-            <h2 className="text-xl font-extrabold">Ready to create</h2>
+            <h2 className="text-xl font-extrabold">Ready</h2>
             <dl className="grid gap-1 text-sm sm:grid-cols-[10rem_1fr]">
               <dt className="font-bold">Event</dt>
               <dd>
@@ -270,24 +374,31 @@ function NewEvent() {
               <dt className="font-bold">Deliveries</dt>
               <dd>{mode === "own_runners" ? "Our own runners" : `Layovr runners (${runnersNeeded} requested)`}</dd>
             </dl>
-            <p className="mt-2 text-sm text-muted-foreground">The event starts as a draft. Buyers only see it after you publish.</p>
+            <p className="mt-2 text-sm text-muted-foreground">The event stays a draft. Buyers only see it after you publish.</p>
           </div>
         )}
       </section>
 
-      <div className="mt-6 flex justify-between gap-3">
-        <button type="button" className="btn bg-card" disabled={step === 0} onClick={() => setStep(step - 1)}>
+      <div className="mt-6 flex flex-wrap justify-between gap-3">
+        <button type="button" className="btn bg-card" disabled={step === 0 || busy} onClick={() => setStep(step - 1)}>
           Back
         </button>
-        {step < STEPS.length - 1 ? (
-          <button type="button" className="btn bg-coral" disabled={!canNext} onClick={() => setStep(step + 1)}>
-            {step === 1 && !place ? "Skip for now" : "Next"}
-          </button>
-        ) : (
-          <button type="button" className="btn bg-coral" disabled={busy} onClick={() => void create()}>
-            {busy ? "Creating…" : "Create event"}
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {event && step < STEPS.length - 1 && (
+            <button type="button" className="btn bg-card" disabled={!canNext || busy} onClick={() => void run("leave")}>
+              Save and finish later
+            </button>
+          )}
+          {step < STEPS.length - 1 ? (
+            <button type="button" className="btn bg-coral" disabled={!canNext || busy} onClick={() => void run("next")}>
+              {busy ? "Saving…" : step === 1 && !place ? "Skip for now" : "Next"}
+            </button>
+          ) : (
+            <button type="button" className="btn bg-coral" disabled={busy} onClick={() => void run("finish")}>
+              {busy ? "Saving…" : "Finish setup"}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

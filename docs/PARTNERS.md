@@ -16,7 +16,9 @@ Go to **/dashboard/signup**: your name, organisation, work email and a password.
 2. **Location:** search for the venue (Google Places, or OpenStreetMap when Google isn't set up) or type the address and coordinates. With Google you can also **adjust the pin** on a satellite map. This puts your map on GPS so buyers can tap "Use my location".
 3. **Venue plan:** start from a Lagos venue in our library (Landmark Centre, Eko Convention Centre, National Theatre, Balmoral, MUSON…), a generic layout (ballroom, expo hall, stadium, festival grounds), a plan file you already have, or a blank plan. See [LAGOS-VENUES.md](LAGOS-VENUES.md) for how accurate each one is.
 4. **Deliveries:** bring your own runners, or ask Layovr to handle deliveries (say how many runners you need; our team confirms).
-5. **Review** and create. The event starts as a draft that buyers can't see.
+5. **Review** and finish. The event stays a draft that buyers can't see.
+
+The event is created as a draft as soon as it has a name, and every step saves when you press Next. Stop at any time ("Save and finish later"); your events list shows **Continue setup** where you left off, on any device.
 
 ## 3. Get the map right (Venue plan tab)
 
@@ -53,7 +55,10 @@ If you asked Layovr to handle deliveries, our runners appear here marked
 
 ## Seated events (Seating tab)
 
-- **Seat blocks:** describe each block as the venue's seating chart does (rows from the front, seats across, the door guests use). Add the doors as **portal** markers in the Venue plan tab first. Block codes must match the section or block on your tickets.
+- **Seat blocks:** pick the floor and area, press **+ Seat block here**, then drag it into place, pull the square to resize it and the ⟳ handle to turn it. Blocks stay inside their area; pick another area (or drop the block on one) to move it there. Right-click a seat (long-press on a phone) to insert, delete or rename rows, add or take seats off a row, add aisles, mark a space with no seat or a wheelchair space, or duplicate the block. The panel sets the block code, ticket type, numbering (left to right or right to left, every number or odd/even only) and the door guests use. Add the doors as **portal** markers in the Venue plan tab first. Block codes and row letters must match your tickets.
+- **Stages:** a block's front is marked with a red line until you connect it to a stage (panel → Stage: an existing one, or "+ New stage in front of this block"). Several blocks can share a stage; curved rows centre on it, straight rows turn to face it, and "Distance from stage" moves the block nearer or further. Drag a stage to move it with its blocks. Adding or copying a block never makes a new stage. Hover a block for its handles: ◼ resizes, the ⟳ just outside it turns it (round its stage for curved rows).
+- **Editor links** (Venue plan tab): send someone a link to edit, save and publish this plan and seating without a Layovr login, for 1–30 days, optionally embeddable in your own site's iframe. Calls made with an API key to plan and seating endpoints return one as `editor`, and the MCP tool `editor_link` makes one. Treat links like passwords; switch them off here.
+- **Saving:** plan and seating changes save as you go. Before the event is live they apply straight away; once it's live they're kept as a draft (guests keep the published plan) until you press **Publish** in the bar above the tabs, or **Discard**. Each save tells you how many tickets no longer match a seat.
 - **Tickets:** import the CSV export from your ticketing system (ticket number, block, row, seat; barcode, name, ticket type, check-in and gate are optional). Press **Check file**, then **Import**. Not ready yet? **Fill with test tickets**.
 - **Check-ins:** your ticketing system or gate scanners can report them as they happen (API: `POST /api/partner/events/:id/tickets/checkin`). Guests' directions then start from the gate they came in by.
 - **Guests:** they open **Find my seat** (from the event page or the QR on your gate screens), scan their ticket or type its number, and get step-by-step directions, a seat chart, friends in their group, and "Order food to my seat".

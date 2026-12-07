@@ -89,6 +89,15 @@ function Layout() {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const ownData = OWN_DATA_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
 
+  // Editor links: a page of its own (it may be shown inside a partner's site), no site header.
+  if (path.startsWith("/edit/")) {
+    return (
+      <main className="min-h-screen bg-muted/40">
+        <Outlet />
+      </main>
+    );
+  }
+
   if (path === "/dashboard" || path.startsWith("/dashboard/")) {
     return (
       <>

@@ -132,7 +132,8 @@ a number (`BOWL-1`). Admin suggests the next free code when you click the plan.
 Markers help runners navigate and let ops close routes on the day.
 
 `entrance`, `stairs`, `lift`, `escalator`, `portal` (the way into a seating
-block: a vomitory or auditorium door), `ops_desk`, `toilet`, `first_aid`,
+block: a vomitory or auditorium door), `stage` (what seat blocks face; blocks
+name it in `stage`), `ops_desk`, `toilet`, `first_aid`,
 `security`, `info`. Set `"status": "blocked"` on an entrance that is closed
 (Moonshot's Zone C), with a `note` saying why. Leave `level` out for things
 that connect every floor, like stairs.
@@ -153,7 +154,12 @@ guided to their seat from it, and tickets name seats as block + row + seat.
 | `firstSeat`, `numbering` | First seat number (default 1); `ltr` or `rtl` as seen facing the stage |
 | `aisleAfter` | Seat numbers with an aisle after them |
 | `portal` | Label of the marker guests enter by |
-| `level`, `tier`, `accessible` | Floor it's entered from; ticket type; wheelchair spaces as `"A-1"` |
+| `stage` | Label of the `stage` marker the block faces. Several blocks can share one; curved rows must be centred on it. Leave it out and the block's front is the side given by `front` (straight rows) or its curve's centre |
+| `level`, `tier`, `accessible` | Floor it's entered from (must match the area's floor if it has one); ticket type; wheelchair spaces as `"A-1"` |
+| `parity` | `all` (1, 2, 3…), `odd` (1, 3, 5…) or `even` (2, 4, 6…) |
+| `crossAisleAfter` | Row labels with an aisle running across behind them |
+| `missing` | Seats that don't exist (pillars, camera positions) as `"F-7"`: the space stays empty and tickets for it are refused |
+| `layout.rotate` | Straight rows only: degrees clockwise, turning the box about its centre (curved rows turn by their angles) |
 
 The Moonshot plan has three test blocks in the Main Bowl. In the dashboard, the
 Seating tab edits blocks with a live preview.

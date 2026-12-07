@@ -4,6 +4,7 @@ import { staffScope, type Ctx } from "../context";
 import { param, requireStaff, type Router } from "../http";
 import { bad } from "../lib/errors";
 import { limit } from "../lib/ratelimit";
+import * as editLinks from "../services/editLinks";
 import * as seating from "../services/seating";
 import { body, clean, ip, partnerSchemas, schemas } from "../schemas";
 import { audited, eventFor } from "./partner";
@@ -144,7 +145,8 @@ export function seatingRoutes(r: Router, ctx: Ctx) {
         return c.json({ ok: false, applied: false, errors: parsed.errors, warnings: [], total: parsed.tickets.length, added: 0, updated: 0, removed: 0 });
       }
       const run = () => seating.importTickets(ctx, event.id, parsed.tickets, { dryRun, replace: input.replace });
-      return c.json(dryRun ? await run() : await audited(ctx, auth, "tickets.import", event.id, run));
+      if (dryRun) return c.json(await run());
+      return c.json(await editLinks.withEditor(ctx, auth, event.id, await audited(ctx, auth, "tickets.import", event.id, run)));
     },
   );
 

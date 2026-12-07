@@ -4,6 +4,7 @@ import { requirePartner, type C, type Router } from "../http";
 import { sessionMaxAge, signSession } from "../lib/auth";
 import { bad } from "../lib/errors";
 import { limit } from "../lib/ratelimit";
+import * as editLinks from "../services/editLinks";
 import * as events from "../services/events";
 import * as location from "../services/location";
 import * as partners from "../services/partners";
@@ -118,11 +119,10 @@ export function partnerRoutes(r: Router, ctx: Ctx) {
     async (c) => {
       const auth = requirePartner(c);
       const input = await body(c, partnerSchemas.createEvent);
-      return c.json(
-        await audited(ctx, auth, "events.create", input.name, () =>
-          events.createEvent(ctx, auth, clean({ ...input, location: input.location ? clean(input.location) : undefined })),
-        ),
+      const created = await audited(ctx, auth, "events.create", input.name, () =>
+        events.createEvent(ctx, auth, clean({ ...input, location: input.location ? clean(input.location) : undefined })),
       );
+      return c.json(await editLinks.withEditor(ctx, auth, created.id, created));
     },
   );
 
@@ -205,7 +205,82 @@ export function partnerRoutes(r: Router, ctx: Ctx) {
       const dryRun = c.req.query("dryRun") === "1";
       const prune = c.req.query("prune") === "1";
       if (dryRun) return c.json(await plans.importPlan(ctx, event.id, json, { dryRun: true }));
-      return c.json(await audited(ctx, auth, "plan.apply", event.id, () => plans.importPlan(ctx, event.id, json, { prune })));
+      const r = await audited(ctx, auth, "plan.apply", event.id, () => plans.importPlan(ctx, event.id, json, { prune }));
+      return c.json(r.applied ? await editLinks.withEditor(ctx, auth, event.id, r) : r);
+    },
+  );
+
+  r.get(
+    "/partner/events/:id/plan/draft",
+    {
+      tag: "Venue plan",
+      summary: "The plan being edited",
+      description: "The autosaved draft if there is one, otherwise the live plan, with its checks and how many tickets don't match a seat.",
+      access: "partner",
+      returns: "{ plan, hasDraft, savedAt, ok, errors, warnings, unmatchedTickets }",
+    },
+    async (c) => {
+      const { event } = await eventFor(c, ctx);
+      return c.json(await plans.getDraft(ctx, event.id));
+    },
+  );
+
+  r.put(
+    "/partner/events/:id/plan/draft",
+    {
+      tag: "Venue plan",
+      summary: "Autosave plan changes",
+      description:
+        "Body is the whole layovr-plan/1 file. Events that aren't live apply it at once when it passes the checks (published: true); live events keep it as a draft until POST …/plan/publish.",
+      access: "partner",
+      returns: "{ plan, hasDraft, savedAt, ok, errors, warnings, unmatchedTickets, published }",
+    },
+    async (c) => {
+      const { auth, event } = await eventFor(c, ctx);
+      events.requireWrite(auth);
+      const json = await c.req.json().catch(() => {
+        throw bad("Expected a layovr-plan/1 JSON body");
+      });
+      const r = await plans.saveDraft(ctx, event.id, json);
+      // Autosaves are frequent: only changes that reach the live plan go in the audit log.
+      if (r.published) await partners.audit(ctx.db, auth, "plan.apply", event.id, true, { autosave: true });
+      return c.json(await editLinks.withEditor(ctx, auth, event.id, r));
+    },
+  );
+
+  r.post(
+    "/partner/events/:id/plan/publish",
+    { tag: "Venue plan", summary: "Publish the draft plan", description: "Applies the autosaved draft to the live plan, removing areas and spots it no longer has.", access: "partner", returns: "{ ok, applied, errors, warnings, unmatchedTickets, … }" },
+    async (c) => {
+      const { auth, event } = await eventFor(c, ctx);
+      return c.json(await audited(ctx, auth, "plan.publish", event.id, () => plans.publishDraft(ctx, event.id)));
+    },
+  );
+
+  r.delete(
+    "/partner/events/:id/plan/draft",
+    { tag: "Venue plan", summary: "Discard the draft plan", access: "partner", returns: "{ discarded }" },
+    async (c) => {
+      const { auth, event } = await eventFor(c, ctx);
+      return c.json(await audited(ctx, auth, "plan.discard", event.id, () => plans.discardDraft(ctx, event.id)));
+    },
+  );
+
+  r.post(
+    "/partner/events/:id/plan/start",
+    {
+      tag: "Venue plan",
+      summary: "Start a draft event's plan again",
+      description: "Replaces the plan with a library template (templateCode), an uploaded file (plan), or a blank plan. Not for live events.",
+      access: "partner",
+      body: partnerSchemas.startPlan,
+      returns: "EventDetail",
+    },
+    async (c) => {
+      const { auth, event } = await eventFor(c, ctx);
+      const input = await body(c, partnerSchemas.startPlan);
+      const started = await audited(ctx, auth, "plan.start", event.id, () => events.startPlan(ctx, auth, event.id, clean(input)));
+      return c.json(await editLinks.withEditor(ctx, auth, event.id, started));
     },
   );
 

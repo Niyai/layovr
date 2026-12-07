@@ -26,6 +26,19 @@ The first start creates the schema and loads demo data. Open `/s/B0-EXH1-1` (a
 spot's QR link) on a phone-sized window and `/staff` in another browser
 profile. Phones on the same Wi-Fi can use the "Network" URL Vite prints.
 
+**Scanning on a phone.** Phone browsers only allow the camera on `https://` (or
+`localhost`), so on the Wi-Fi address the live scanners stay off. Either:
+
+- run `npm run dev:https` (makes a self-signed certificate with openssl for this
+  computer's addresses, in `.certs/`), open the `https://<your-ip>:8080` address it
+  prints on the phone and accept the warning once; or
+- use **Scan a photo instead** under any scanner: it reads a photo with the same
+  barcode reader and works on plain http.
+
+Test codes to scan: in the dashboard, Seating tab → Tickets, tap a ticket number to
+show its barcode as a QR code (scan it in `/seat?event=MOONSHOT`), and the Seating
+tab's signs and the Venue plan print view have spot and sign QR codes for `/scan`.
+
 Staff sign in at `/staff` with the event code **MOONSHOT** and a PIN:
 
 | PIN  | Who   | Role              | Lands on        |
@@ -38,7 +51,7 @@ Staff sign in at `/staff` with the event code **MOONSHOT** and a PIN:
 | 6666 | Ife   | capture           | /admin/capture  |
 | 7777 | Musa  | vendor (Zobo cart) | /stall         |
 
-Seated events: open `/seat?event=MOONSHOT` and type a demo ticket: **MOON-0001**
+Seated events: open `/seat?event=MOONSHOT` and type (or scan) a demo ticket: **MOON-0001**
 (Ada, Block C, in the "Moonshot crew" friend group with MOON-0002 and MOON-0003, whose
 seat change waits on `/seats`) or **MOON-0004**. About 240 more test tickets are numbered
 `MS-100001` onwards. Admin (1111) and dispatch (2222) handle requests at `/seats`.

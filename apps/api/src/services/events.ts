@@ -35,6 +35,10 @@ export type EventSummary = {
   runnerRequest: { status: string; runnersNeeded: number | null; note: string | null; reply: string | null };
   partnerId: string | null;
   counts: { areas: number; spots: number; vendors: number; items: number; staff: number; orders: number };
+  /** New-event wizard step to resume at; null once setup is finished. */
+  setupStep: number | null;
+  /** Plan changes saved but not yet live (live events only keep drafts). */
+  hasPlanDraft: boolean;
 };
 
 export type EventDetail = EventSummary & {
@@ -103,6 +107,8 @@ function summary(v: Row, c: EventSummary["counts"] | undefined): EventSummary {
     },
     partnerId: v.partner_id,
     counts: c ?? { areas: 0, spots: 0, vendors: 0, items: 0, staff: 0, orders: 0 },
+    setupStep: v.setup_step ?? null,
+    hasPlanDraft: v.plan_draft != null,
   };
 }
 
@@ -218,6 +224,7 @@ export type CreateEventInput = {
   deliveryMode: "own_runners" | "layovr_runners";
   runnersNeeded?: number | undefined;
   runnerRequestNote?: string | undefined;
+  setupStep?: number | undefined;
 };
 
 const FILLS = ["sun", "coral", "lilac", "mint", "blush"] as const;
@@ -249,8 +256,8 @@ export async function createEvent(ctx: Ctx, auth: PartnerAuth, input: CreateEven
     await q.query(
       `insert into venues (id, code, name, city, type, fill, is_live, is_sample, fee_pct, fee_flat_kobo,
          absorb_limit_kobo, partner_id, status, starts_at, ends_at, address, lat, lng, google_place_id,
-         template_code, delivery_mode, runner_request_status, runners_needed, runner_request_note)
-       values ($1,$2,$3,$4,'Event',$5,true,false,0.04,10000,30000,$6,'draft',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+         template_code, delivery_mode, runner_request_status, runners_needed, runner_request_note, setup_step)
+       values ($1,$2,$3,$4,'Event',$5,true,false,0.04,10000,30000,$6,'draft',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [
         venueId, code, input.name, input.location?.city ?? template?.area ?? "Lagos",
         FILLS[Math.floor(Math.random() * FILLS.length)], auth.partnerId,
@@ -259,6 +266,7 @@ export async function createEvent(ctx: Ctx, auth: PartnerAuth, input: CreateEven
         template?.code ?? (input.plan ? "UPLOAD" : "BLANK"), input.deliveryMode,
         layovr ? "requested" : "none", layovr ? (input.runnersNeeded ?? null) : null,
         layovr ? (input.runnerRequestNote ?? null) : null,
+        input.setupStep ?? null,
       ],
     );
     await applyPlan(q, venueId, plan);
@@ -282,6 +290,7 @@ export type UpdateEventInput = {
   deliveryMode?: "own_runners" | "layovr_runners" | undefined;
   status?: "draft" | "live" | "ended" | undefined;
   seatChanges?: "off" | "review" | "auto" | undefined;
+  setupStep?: number | null | undefined;
 };
 
 export async function updateEvent(ctx: Ctx, auth: PartnerAuth, id: string, patch: UpdateEventInput): Promise<EventDetail> {
@@ -321,6 +330,7 @@ export async function updateEvent(ctx: Ctx, auth: PartnerAuth, id: string, patch
     }
     if (patch.status !== undefined) set("status", patch.status);
     if (patch.seatChanges !== undefined) set("seat_changes", patch.seatChanges);
+    if (patch.setupStep !== undefined) set("setup_step", patch.setupStep);
     if (sets.length) await q.query(`update venues set ${sets.join(", ")} where id = $1`, vals);
 
     // A new location re-anchors a plan that hasn't been calibrated on site.
@@ -330,8 +340,47 @@ export async function updateEvent(ctx: Ctx, auth: PartnerAuth, id: string, patch
       if (meta && (!meta.canvas.geo || meta.canvas.geo.approximate)) {
         const canvas = anchorCanvas(meta.canvas, patch.location.lat, patch.location.lng);
         await q.query("update venues set plan = $2 where id = $1", [id, JSON.stringify({ ...meta, canvas })]);
+        await q.query("update venues set plan_draft = jsonb_set(plan_draft, '{canvas,geo}', $2::jsonb) where id = $1 and plan_draft is not null", [
+          id,
+          JSON.stringify(canvas.geo),
+        ]);
       }
     }
+  });
+  notify({ venueId: id });
+  return getEvent(ctx, auth, id);
+}
+
+/* ------------------------------------------------------------------ starting plan */
+
+/**
+ * Swaps a draft event's plan for a library template, an uploaded file or a blank
+ * plan (the new-event wizard does this when the organiser changes their mind).
+ * Live events edit their plan instead.
+ */
+export async function startPlan(
+  ctx: Ctx,
+  auth: PartnerAuth,
+  id: string,
+  input: { templateCode?: string | undefined; plan?: unknown },
+): Promise<EventDetail> {
+  requireWrite(auth);
+  const v = await partnerEvent(ctx.db, auth, id);
+  if (v.status === "live") throw conflict("This event is live. Change its plan in the Venue plan tab.");
+  const template = input.templateCode ? venueTemplate(input.templateCode) : undefined;
+  if (input.templateCode && !template) throw bad(`No venue template called ${input.templateCode}`);
+  const check = checkPlan(input.plan ?? template?.plan() ?? blankPlan(v.name));
+  if (!check.ok || !check.plan) throw new HttpError(400, `That plan file has problems: ${check.errors.slice(0, 3).join("; ")}`);
+  let plan: VenuePlan = { ...check.plan, venue: { ...check.plan.venue, code: v.code, name: v.name } };
+  const lat = v.lat ?? template?.lat;
+  const lng = v.lng ?? template?.lng;
+  if (lat != null && lng != null && (v.lat != null || !plan.canvas.geo)) plan = { ...plan, canvas: anchorCanvas(plan.canvas, lat, lng) };
+  await ctx.db.tx(async (q) => {
+    await applyPlan(q, id, plan, { prune: true });
+    await q.query("update venues set template_code = $2, plan_draft = null, plan_draft_at = null where id = $1", [
+      id,
+      template?.code ?? (input.plan ? "UPLOAD" : "BLANK"),
+    ]);
   });
   notify({ venueId: id });
   return getEvent(ctx, auth, id);

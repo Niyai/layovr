@@ -13,6 +13,7 @@
     "dev": "concurrently -k -n api,web -c magenta,cyan \"npm:dev -w @layovr/api\" \"npm:dev -w @layovr/web\"",
     "dev:api": "npm run dev -w @layovr/api",
     "dev:web": "npm run dev -w @layovr/web",
+    "dev:https": "node scripts/dev-cert.mjs && HTTPS_DEV=1 npm run dev",
     "build": "npm run build -w @layovr/web",
     "start": "concurrently -k -n api,web -c magenta,cyan \"npm:start -w @layovr/api\" \"npm:start -w @layovr/web\"",
     "db:migrate": "npm run db:migrate -w @layovr/api",

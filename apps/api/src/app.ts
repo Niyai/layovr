@@ -8,6 +8,7 @@ import { HttpError } from "./lib/errors";
 import { handleMcp, mcpInfo } from "./mcp/server";
 import { DOCS_HTML, buildOpenApi } from "./openapi";
 import { PARTNER_COOKIE, partnerRoutes } from "./routes/partner";
+import { editorRoutes } from "./routes/editor";
 import { seatingRoutes } from "./routes/seating";
 import { publicRoutes } from "./routes/public";
 import { staffRoutes } from "./routes/staff";
@@ -53,6 +54,7 @@ export function createApp(ctx: Ctx): App {
   staffRoutes(r, ctx);
   partnerRoutes(r, ctx);
   seatingRoutes(r, ctx);
+  editorRoutes(r, ctx);
 
   /* ---------------------------------------------------------- MCP */
 

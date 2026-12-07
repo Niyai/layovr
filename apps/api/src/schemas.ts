@@ -220,6 +220,27 @@ export const partnerSchemas = {
     deliveryMode: z.enum(["own_runners", "layovr_runners"]).default("own_runners"),
     runnersNeeded: z.number().int().min(1).max(500).optional(),
     runnerRequestNote: shortText(500).optional(),
+    setupStep: z.number().int().min(0).max(4).optional().describe("New-event wizard step to resume at (dashboard use)"),
+  }),
+  editorLink: z.object({
+    expiresInDays: z.number().int().min(1).max(30).optional().describe("Default 7"),
+    embedOrigins: z
+      .array(
+        z
+          .string()
+          .url()
+          .refine((s) => {
+            const u = new URL(s);
+            return u.origin === s.replace(/\/$/, "") && (u.protocol === "https:" || u.hostname === "localhost");
+          }, "Use an origin like https://tickets.example.com (https, no path)"),
+      )
+      .max(10)
+      .optional()
+      .describe("Sites allowed to show the editor in an iframe"),
+  }),
+  startPlan: z.object({
+    templateCode: shortText(60).optional().describe("Venue library template; leave out both for a blank plan"),
+    plan: z.unknown().optional().describe("A layovr-plan/1 file"),
   }),
   updateEvent: z.object({
     name: shortText(120).min(3).optional(),
@@ -236,6 +257,7 @@ export const partnerSchemas = {
       .enum(["off", "review", "auto"])
       .optional()
       .describe("Guest seat change requests: off, review (you decide), or auto (approve free seats with the same ticket type)"),
+    setupStep: z.number().int().min(0).max(4).nullable().optional().describe("New-event wizard step to resume at; null when setup is finished"),
   }),
   runnerRequest: z.object({
     runnersNeeded: z.number().int().min(1).max(500),

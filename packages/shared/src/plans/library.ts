@@ -174,7 +174,8 @@ export const VENUE_LIBRARY: VenueTemplate[] = [
     dataQuality: "schematic",
     summary: "Round building: Main Bowl, exhibition halls, cinemas 1–3, banquet hall, wings A–D on 7 floors. Drawn from the Moonshot 2026 signage.",
     sources: [{ label: "Moonshot 2026 venue signage", url: "https://en.wikipedia.org/wiki/National_Arts_Theatre" }],
-    plan: () => moonshotPlan,
+    // Without Moonshot's test seat blocks: they aren't the real Main Bowl chart.
+    plan: () => ({ ...moonshotPlan, seating: [] }),
   },
   {
     code: "LANDMARK-CENTRE",

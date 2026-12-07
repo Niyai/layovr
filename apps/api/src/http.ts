@@ -12,7 +12,7 @@ export type AppEnv = {
 export type C = Context<AppEnv>;
 
 /** Who may call a route, as shown in the API docs. */
-export type Access = "public" | "staff" | "partner" | "operator" | "invite" | "webhook";
+export type Access = "public" | "staff" | "partner" | "operator" | "invite" | "webhook" | "link";
 
 export type RouteDoc = {
   method: "get" | "post" | "put" | "patch" | "delete";

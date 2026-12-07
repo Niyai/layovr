@@ -55,8 +55,9 @@ function Events() {
         {events.data?.map((e) => (
           <li key={e.id}>
             <Link
-              to="/dashboard/events/$eventId"
-              params={{ eventId: e.id }}
+              {...(e.setupStep === null
+                ? { to: "/dashboard/events/$eventId" as const, params: { eventId: e.id } }
+                : { to: "/dashboard/events/new" as const, search: { id: e.id } })}
               className="card-pop block h-full bg-card p-5 transition hover:-translate-y-0.5"
             >
               <div className="flex items-start justify-between gap-2">
@@ -64,6 +65,14 @@ function Events() {
                 <span className={cn("chip", STATUS[e.status].tone)}>{STATUS[e.status].label}</span>
               </div>
               <h2 className="mt-2 text-xl font-extrabold leading-tight">{e.name}</h2>
+              {e.setupStep !== null && (
+                <p className="mt-1 rounded-xl border-2 border-ink bg-sun px-2 py-1 text-xs font-bold">
+                  Setup: step {e.setupStep + 1} of 5 · Continue where you left off →
+                </p>
+              )}
+              {e.hasPlanDraft && e.status === "live" && (
+                <p className="mt-1 rounded-xl border-2 border-ink bg-blush px-2 py-1 text-xs font-bold">Unpublished plan changes</p>
+              )}
               <p className="text-sm">{eventDates(e)}</p>
               <p className="truncate text-sm text-muted-foreground">📍 {e.address ?? "Location not set"}</p>
               <dl className="mt-3 grid grid-cols-4 gap-1 text-center text-xs">

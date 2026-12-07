@@ -20,7 +20,11 @@ async function makeDetector(formats: string[]): Promise<Detector> {
   return new BarcodeDetector({ formats: formats as never[] }) as unknown as Detector;
 }
 
-/** Camera preview that reads QR codes and ticket barcodes, then calls onResult once. */
+/**
+ * Camera preview that reads QR codes and ticket barcodes, then calls onResult once.
+ * "Scan a photo instead" reads a picture (taken there and then, or from the gallery)
+ * with the same reader: it works where the live camera can't, e.g. on plain http.
+ */
 export function CameraScanner({
   onResult,
   formats = ["qr_code"],
@@ -35,6 +39,7 @@ export function CameraScanner({
   className?: string;
 }) {
   const [state, setState] = useState<"idle" | "starting" | "on" | "denied" | "unsupported">("idle");
+  const [photo, setPhoto] = useState<"idle" | "reading" | "none">("idle");
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const done = useRef(onResult);
@@ -45,6 +50,24 @@ export function CameraScanner({
     streamRef.current = null;
   };
   useEffect(() => stop, []);
+
+  const readPhoto = async (file: File) => {
+    setPhoto("reading");
+    try {
+      const detector = await makeDetector(formats);
+      const bitmap = await createImageBitmap(file);
+      const found = await detector.detect(bitmap);
+      bitmap.close();
+      const value = found[0]?.rawValue;
+      if (!value) return setPhoto("none");
+      setPhoto("idle");
+      stop();
+      setState("idle");
+      done.current(value);
+    } catch {
+      setPhoto("none");
+    }
+  };
 
   const start = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -117,6 +140,21 @@ export function CameraScanner({
           {buttonLabel}
         </button>
       )}
+      <label className={cn("btn mt-2 w-full cursor-pointer bg-card text-sm", photo === "reading" && "opacity-60")}>
+        {photo === "reading" ? "Reading the photo…" : "📷 Scan a photo instead"}
+        <input
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="sr-only"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void readPhoto(file);
+          }}
+        />
+      </label>
+      {photo === "none" && <p className="mt-2 text-center text-sm">No code found in that photo. Try again closer, with the whole code in the picture.</p>}
     </div>
   );
 }

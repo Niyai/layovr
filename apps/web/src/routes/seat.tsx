@@ -285,7 +285,7 @@ function SeatGuide({ d, ticket, from: fromParam }: { d: Snapshot; ticket: GuestT
         </p>
       </section>
 
-      <SeatChart blocks={[block]} you={ticket.seat} friends={friendSeats.filter((f) => f.block === block.code)} portal={portal} />
+      <SeatChart blocks={[block]} you={ticket.seat} friends={friendSeats.filter((f) => f.block === block.code)} portal={portal} markers={markers} />
 
       <div className="grid gap-3 sm:grid-cols-2">
         <button type="button" className="btn bg-card" onClick={() => setShowMap((v) => !v)} aria-expanded={showMap}>

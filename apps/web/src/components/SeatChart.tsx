@@ -1,4 +1,4 @@
-import { rowLabels, seatKey, seatsOf, stagePoint, type PlanMarker, type SeatBlock } from "@layovr/shared";
+import { blockStage, rowLabels, seatKey, seatsOf, type PlanMarker, type SeatBlock } from "@layovr/shared";
 import type { SeatRef } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,7 @@ export function SeatChart({
   picked,
   onPick,
   portal,
+  markers = [],
   className,
 }: {
   blocks: SeatBlock[];
@@ -24,18 +25,21 @@ export function SeatChart({
   picked?: SeatRef | undefined;
   onPick?: (seat: SeatRef) => void;
   portal?: PlanMarker | undefined;
+  /** The plan's markers, so a block connected to a stage is drawn facing that stage. */
+  markers?: PlanMarker[];
   className?: string;
 }) {
   if (!blocks.length) return null;
   const seats = blocks.flatMap((b) => seatsOf(b).map((s) => ({ ...s, b })));
-  const stages = blocks.map((b) => stagePoint(b.layout));
+  const stages = blocks.map((b) => blockStage(b, markers));
 
   // Seat size from the tightest gap between neighbours in a row.
   let gap = Infinity;
-  for (const s of seats) {
-    const next = seats.find((o) => o.block === s.block && o.rowIndex === s.rowIndex && o.seat === s.seat + 1);
-    if (next) gap = Math.min(gap, Math.hypot(next.x - s.x, next.y - s.y));
-  }
+  seats.forEach((s, i) => {
+    // Seats come left to right in each row, so the next one is the neighbour (whatever its number).
+    const next = seats[i + 1];
+    if (next && next.block === s.block && next.rowIndex === s.rowIndex) gap = Math.min(gap, Math.hypot(next.x - s.x, next.y - s.y));
+  });
   if (!Number.isFinite(gap)) gap = 1;
   const r = gap * 0.38;
 

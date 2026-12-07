@@ -10,16 +10,15 @@ import {
   type Shape,
   type VenuePlan,
 } from "@layovr/shared";
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Field } from "@/components/ui-bits";
-import type { PlanSaveResult } from "@/lib/partnerApi";
 import { cn } from "@/lib/utils";
 
 /**
  * Visual editor for a layovr-plan/1 file. Everything happens on an in-memory
- * copy; checkPlan (the same rules the server uses) runs live, and Save sends
- * the whole file back, removing areas and spots you deleted.
+ * copy; checkPlan (the same rules the server uses) runs live, and every change
+ * goes to onChange so the page can save it as you go.
  */
 
 type Area = VenuePlan["areas"][number];
@@ -34,6 +33,7 @@ const MARKER_ICON: Record<keyof typeof MARKER_KINDS, string> = {
   lift: "🛗",
   escalator: "↗",
   portal: "🚪",
+  stage: "🎤",
   ops_desk: "🧭",
   toilet: "🚻",
   first_aid: "⛑️",
@@ -75,29 +75,36 @@ function spotCode(area: Area, spots: Spot[]): string {
 export function PlanEditor({
   initial,
   tracingUrl,
-  onSave,
+  onChange,
+  status,
 }: {
   initial: VenuePlan;
   tracingUrl?: string | null;
-  onSave: (plan: VenuePlan) => Promise<PlanSaveResult>;
+  onChange: (plan: VenuePlan) => void;
+  /** Autosave state, shown above the checks. */
+  status: ReactNode;
 }) {
   const [doc, setDoc] = useState<VenuePlan>(initial);
   const [past, setPast] = useState<VenuePlan[]>([]);
   const [future, setFuture] = useState<VenuePlan[]>([]);
-  const [saved, setSaved] = useState<VenuePlan>(initial);
   const [tool, setTool] = useState<Tool>("select");
   const [sel, setSel] = useState<Selection>(null);
   const [level, setLevel] = useState(() => Math.min(...initial.levels.map((l) => l.level)));
   const [draft, setDraft] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [poly, setPoly] = useState<[number, number][]>([]);
   const [drag, setDrag] = useState<{ x: number; y: number; base: VenuePlan; resize?: boolean } | null>(null);
-  const [saving, setSaving] = useState(false);
   const svgRef = useRef<SVGSVGElement>(null);
 
   const { width: W, height: H } = doc.canvas;
   const u = W / 100;
   const check = useMemo(() => checkPlan(doc), [doc]);
-  const dirty = JSON.stringify(doc) !== JSON.stringify(saved);
+  const changed = useRef(false);
+  useEffect(() => {
+    if (!changed.current && doc === initial) return;
+    changed.current = true;
+    onChange(doc);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc]);
 
   /** Apply a change and record it for undo. */
   const commit = (next: VenuePlan, base: VenuePlan = doc) => {
@@ -304,26 +311,6 @@ export function PlanEditor({
   const updateMarker = (index: number, patch: Partial<Marker>) =>
     commit({ ...doc, markers: doc.markers.map((m, i) => (i === index ? { ...m, ...patch } : m)) });
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      const r = await onSave(doc);
-      if (r.applied) {
-        setSaved(doc);
-        const removed = (r.removedAreas ?? 0) + (r.removedSpots ?? 0);
-        toast.success(
-          `Plan saved${removed ? ` · removed ${r.removedAreas ?? 0} area(s), ${r.removedSpots ?? 0} spot(s)` : ""}${r.deactivatedSpots ? ` · ${r.deactivatedSpots} spot(s) with orders switched off` : ""}`,
-        );
-      } else {
-        toast.error(r.errors[0] ?? "The plan couldn't be saved");
-      }
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const selectedArea = sel?.type === "area" ? doc.areas.find((a) => a.code === sel.code) : undefined;
   const selectedSpot = sel?.type === "spot" ? doc.spots.find((s) => s.code === sel.code) : undefined;
   const selectedMarker = sel?.type === "marker" ? doc.markers[sel.index] : undefined;
@@ -507,12 +494,7 @@ export function PlanEditor({
       {/* side panel */}
       <aside className="grid h-fit gap-4">
         <section className="card-pop grid gap-2 bg-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display text-lg font-bold">{dirty ? "Unsaved changes" : "All changes saved"}</h3>
-            <button type="button" className="btn btn-sm bg-coral" disabled={!dirty || !check.ok || saving} onClick={() => void save()}>
-              {saving ? "Saving…" : "Save plan"}
-            </button>
-          </div>
+          {status}
           {check.errors.length > 0 && (
             <ul className="list-disc pl-5 text-sm text-destructive">
               {check.errors.slice(0, 6).map((e) => (

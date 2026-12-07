@@ -54,5 +54,5 @@ export type PartnerAuth = {
   keyId?: string;
   role: "owner" | "manager" | "operator";
   scope: "read" | "write";
-  channel: "dashboard" | "api" | "mcp";
+  channel: "dashboard" | "api" | "mcp" | "link";
 };
