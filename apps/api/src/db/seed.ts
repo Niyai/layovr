@@ -108,7 +108,7 @@ export async function isEmpty(q: Queryable): Promise<boolean> {
 /** Admin → "Reset demo data": wipes every table and reloads the seed. */
 export async function resetData(db: Db): Promise<void> {
   await db.exec(
-    `truncate seat_requests, tickets, ticket_groups, api_audit, api_keys, invites, runner_locations, buyer_locations, vendor_locations, uploads, order_events, payments,
+    `truncate edit_links, seat_requests, tickets, ticket_groups, api_audit, api_keys, invites, runner_locations, buyer_locations, vendor_locations, uploads, order_events, payments,
        purchases, order_items, order_stops, orders, products, vendors, spots, zones, staff,
        venues, partner_users, partners restart identity cascade`,
   );

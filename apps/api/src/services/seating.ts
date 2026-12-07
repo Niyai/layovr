@@ -165,6 +165,8 @@ export async function generateTestTickets(ctx: Ctx, venueId: string, share = 0.6
 export type TicketRow = {
   id: string;
   number: string;
+  /** What the ticket's barcode/QR holds, if it differs from the number. */
+  barcode: string | null;
   name: string;
   tier: string | null;
   seat: SeatRef;
@@ -198,6 +200,7 @@ export async function listTickets(
     tickets: rows.map((t) => ({
       id: t.id,
       number: t.ticket_number,
+      barcode: t.barcode,
       name: t.holder_name,
       tier: t.tier,
       seat: refOf(t),

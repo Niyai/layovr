@@ -31,6 +31,7 @@ import { Route as DashboardKeysRouteImport } from './routes/dashboard.keys'
 import { Route as DashboardLoginRouteImport } from './routes/dashboard.login'
 import { Route as DashboardOperatorRouteImport } from './routes/dashboard.operator'
 import { Route as DashboardSignupRouteImport } from './routes/dashboard.signup'
+import { Route as EditTokenRouteImport } from './routes/edit.$token'
 import { Route as GCodeRouteImport } from './routes/g.$code'
 import { Route as LCodeRouteImport } from './routes/l.$code'
 import { Route as OOrderIdRouteImport } from './routes/o.$orderId'
@@ -153,6 +154,11 @@ const DashboardSignupRoute = DashboardSignupRouteImport.update({
   path: '/dashboard/signup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const EditTokenRoute = EditTokenRouteImport.update({
+  id: '/edit/$token',
+  path: '/edit/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const GCodeRoute = GCodeRouteImport.update({
   id: '/g/$code',
   path: '/g/$code',
@@ -232,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/dashboard/login': typeof DashboardLoginRoute
   '/dashboard/operator': typeof DashboardOperatorRoute
   '/dashboard/signup': typeof DashboardSignupRoute
+  '/edit/$token': typeof EditTokenRoute
   '/g/$code': typeof GCodeRoute
   '/l/$code': typeof LCodeRoute
   '/o/$orderId': typeof OOrderIdRoute
@@ -267,6 +274,7 @@ export interface FileRoutesByTo {
   '/dashboard/login': typeof DashboardLoginRoute
   '/dashboard/operator': typeof DashboardOperatorRoute
   '/dashboard/signup': typeof DashboardSignupRoute
+  '/edit/$token': typeof EditTokenRoute
   '/g/$code': typeof GCodeRoute
   '/l/$code': typeof LCodeRoute
   '/o/$orderId': typeof OOrderIdRoute
@@ -303,6 +311,7 @@ export interface FileRoutesById {
   '/dashboard/login': typeof DashboardLoginRoute
   '/dashboard/operator': typeof DashboardOperatorRoute
   '/dashboard/signup': typeof DashboardSignupRoute
+  '/edit/$token': typeof EditTokenRoute
   '/g/$code': typeof GCodeRoute
   '/l/$code': typeof LCodeRoute
   '/o/$orderId': typeof OOrderIdRoute
@@ -340,6 +349,7 @@ export interface FileRouteTypes {
     | '/dashboard/login'
     | '/dashboard/operator'
     | '/dashboard/signup'
+    | '/edit/$token'
     | '/g/$code'
     | '/l/$code'
     | '/o/$orderId'
@@ -375,6 +385,7 @@ export interface FileRouteTypes {
     | '/dashboard/login'
     | '/dashboard/operator'
     | '/dashboard/signup'
+    | '/edit/$token'
     | '/g/$code'
     | '/l/$code'
     | '/o/$orderId'
@@ -410,6 +421,7 @@ export interface FileRouteTypes {
     | '/dashboard/login'
     | '/dashboard/operator'
     | '/dashboard/signup'
+    | '/edit/$token'
     | '/g/$code'
     | '/l/$code'
     | '/o/$orderId'
@@ -446,6 +458,7 @@ export interface RootRouteChildren {
   DashboardLoginRoute: typeof DashboardLoginRoute
   DashboardOperatorRoute: typeof DashboardOperatorRoute
   DashboardSignupRoute: typeof DashboardSignupRoute
+  EditTokenRoute: typeof EditTokenRoute
   GCodeRoute: typeof GCodeRoute
   LCodeRoute: typeof LCodeRoute
   OOrderIdRoute: typeof OOrderIdRoute
@@ -616,6 +629,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardSignupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/edit/$token': {
+      id: '/edit/$token'
+      path: '/edit/$token'
+      fullPath: '/edit/$token'
+      preLoaderRoute: typeof EditTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/g/$code': {
       id: '/g/$code'
       path: '/g/$code'
@@ -718,6 +738,7 @@ const rootRouteChildren: RootRouteChildren = {
   DashboardLoginRoute: DashboardLoginRoute,
   DashboardOperatorRoute: DashboardOperatorRoute,
   DashboardSignupRoute: DashboardSignupRoute,
+  EditTokenRoute: EditTokenRoute,
   GCodeRoute: GCodeRoute,
   LCodeRoute: LCodeRoute,
   OOrderIdRoute: OOrderIdRoute,

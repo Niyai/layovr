@@ -28,5 +28,7 @@ See README.md for how the pieces connect.
 - Pages use hooks/actions from apps/web/src/lib/store.ts only; don't fetch the API directly from pages.
 - apps/web/vite.config.ts uses @lovable.dev/vite-tanstack-config: don't add plugins it already includes.
 - Venue maps follow docs/PLAN-STANDARD.md; packages/shared/src/plan.ts (planSchema + checkPlan) is the source of truth.
+- Dashboard plan edits go through PUT /partner/events/:id/plan/draft (usePlanAutosave): live events keep a draft until published; anything that writes venues.plan must keep plan_draft in step.
+- Editor links (/edit/<token>, services/editLinks.ts) are credentials: only write keys/users make them, they act as their maker (audit channel "link"), and check expiry, revocation and the maker's key/user on every call. Only plan and seating go through them.
 - docs/REQUIREMENTS.md is the approved scope for new work; cite requirement IDs in plans and PRs.
 - Mobile-first: check pages at 390px width.

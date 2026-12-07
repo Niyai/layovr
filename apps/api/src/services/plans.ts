@@ -1,10 +1,14 @@
 import {
   PLAN_STANDARD,
   checkPlan,
+  planSchema,
+  seatKey,
+  seatsOf,
   spotIdFor,
   zoneIdFor,
   type PlanCheck,
   type PlanMeta,
+  type SeatBlock,
   type VenuePlan,
 } from "@layovr/shared";
 import type { Ctx } from "../context";
@@ -125,7 +129,12 @@ export async function importPlan(
     return { ...rest, applied: false };
   }
   const plan = check.plan;
-  const applied = await ctx.db.tx((q) => applyPlan(q, venueId, plan, { prune: opts.prune ?? false }));
+  const applied = await ctx.db.tx(async (q) => {
+    const r = await applyPlan(q, venueId, plan, { prune: opts.prune ?? false });
+    // Whatever was being drafted is now out of date.
+    await q.query("update venues set plan_draft = null, plan_draft_at = null where id = $1", [venueId]);
+    return r;
+  });
   notify({ venueId });
   const { plan: _plan, ...rest } = check;
   return { ...rest, ...applied, applied: true };
@@ -170,4 +179,95 @@ export async function exportPlan(ctx: Ctx, venueId: string): Promise<VenuePlan> 
     markers: meta?.markers ?? [],
     seating: meta?.seating ?? [],
   };
+}
+
+/* ------------------------------------------------------------------ drafts */
+
+export type DraftState = {
+  /** The draft if there is one, otherwise the live plan. */
+  plan: VenuePlan;
+  hasDraft: boolean;
+  savedAt: string | null;
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  /** Tickets whose block, row or seat isn't in this plan's seat blocks. */
+  unmatchedTickets: number;
+};
+
+/** Counts tickets that no longer point at a seat in these blocks. */
+export async function unmatchedTickets(ctx: Ctx, venueId: string, seating: SeatBlock[]): Promise<number> {
+  const rows = await ctx.db.query<{ block: string; row_label: string; seat_number: number }>(
+    "select block, row_label, seat_number from tickets where venue_id = $1",
+    [venueId],
+  );
+  if (!rows.length) return 0;
+  const seats = new Set(seating.flatMap((b) => seatsOf(b).map((s) => seatKey(b.code, s.row, s.seat))));
+  return rows.filter((t) => !seats.has(seatKey(t.block, t.row_label, Number(t.seat_number)))).length;
+}
+
+async function draftState(ctx: Ctx, venueId: string, plan: VenuePlan, hasDraft: boolean, savedAt: unknown): Promise<DraftState> {
+  const check = checkPlan(plan);
+  return {
+    plan,
+    hasDraft,
+    savedAt: savedAt ? new Date(String(savedAt instanceof Date ? savedAt.toISOString() : savedAt)).toISOString() : null,
+    ok: check.ok,
+    errors: check.errors,
+    warnings: check.warnings,
+    unmatchedTickets: await unmatchedTickets(ctx, venueId, plan.seating ?? []),
+  };
+}
+
+/** The plan the dashboard edits: the saved draft, or the live plan when there's none. */
+export async function getDraft(ctx: Ctx, venueId: string): Promise<DraftState> {
+  const [v] = await ctx.db.query("select plan_draft, plan_draft_at from venues where id = $1", [venueId]);
+  if (!v) throw notFound("Venue not found");
+  if (v.plan_draft) return draftState(ctx, venueId, v.plan_draft as VenuePlan, true, v.plan_draft_at);
+  return draftState(ctx, venueId, await exportPlan(ctx, venueId), false, null);
+}
+
+/**
+ * Autosave from the dashboard. Events that aren't live yet get the change applied
+ * straight away whenever it passes the checks; live events keep it as a draft
+ * until the organiser publishes, so half-finished edits never reach guests.
+ */
+export async function saveDraft(ctx: Ctx, venueId: string, input: unknown): Promise<DraftState & { published: boolean } & Partial<ApplyResult>> {
+  // A draft may fail the plan checks (that's what drafts are for), but it must be a plan file.
+  const parsed = planSchema.safeParse(input);
+  if (!parsed.success) {
+    const i = parsed.error.issues[0];
+    throw bad(`That plan can't be read: ${i ? `${i.path.join(".") || "plan"}: ${i.message}` : "unknown problem"}`);
+  }
+  const plan = parsed.data;
+  const [v] = await ctx.db.query("select code, status from venues where id = $1", [venueId]);
+  if (!v) throw notFound("Venue not found");
+  if (plan.venue.code !== v.code) throw bad(`This plan is for venue ${plan.venue.code}, not ${v.code}`);
+  if (v.status !== "live" && checkPlan(plan).ok) {
+    const r = await importPlan(ctx, venueId, plan, { prune: true });
+    if (r.applied) {
+      const state = await draftState(ctx, venueId, plan, false, null);
+      return { ...state, published: true, removedAreas: r.removedAreas ?? 0, removedSpots: r.removedSpots ?? 0, deactivatedSpots: r.deactivatedSpots ?? 0 };
+    }
+  }
+  const [saved] = await ctx.db.query("update venues set plan_draft = $2, plan_draft_at = now() where id = $1 returning plan_draft_at", [
+    venueId,
+    JSON.stringify(plan),
+  ]);
+  return { ...(await draftState(ctx, venueId, plan, true, saved?.plan_draft_at)), published: false };
+}
+
+/** Applies the saved draft to the live plan (areas and spots it no longer has are removed). */
+export async function publishDraft(ctx: Ctx, venueId: string): Promise<ImportResult & { unmatchedTickets: number }> {
+  const [v] = await ctx.db.query("select plan_draft from venues where id = $1", [venueId]);
+  if (!v) throw notFound("Venue not found");
+  if (!v.plan_draft) throw conflict("There are no unpublished changes");
+  const r = await importPlan(ctx, venueId, v.plan_draft, { prune: true });
+  const seating = ((v.plan_draft as VenuePlan).seating ?? []) as SeatBlock[];
+  return { ...r, unmatchedTickets: await unmatchedTickets(ctx, venueId, seating) };
+}
+
+export async function discardDraft(ctx: Ctx, venueId: string): Promise<{ discarded: boolean }> {
+  const rows = await ctx.db.query("update venues set plan_draft = null, plan_draft_at = null where id = $1 and plan_draft is not null returning id", [venueId]);
+  return { discarded: rows.length > 0 };
 }

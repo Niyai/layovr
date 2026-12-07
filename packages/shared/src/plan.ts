@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { findSeat, seatBlockSchema, seatsOf } from "./seating";
+import { findSeat, rowLabels, rowSlots, seatBlockSchema, seatsOf } from "./seating";
 
 /**
  * Venue plans: the "layovr-plan/1" standard.
@@ -208,6 +208,7 @@ export const MARKER_KINDS = {
   lift: "Lift / elevator",
   escalator: "Escalator",
   portal: "Way into a seating block (vomitory, auditorium door)",
+  stage: "Stage, screen or pitch that seat blocks face",
   ops_desk: "Layovr ops desk (runners start here)",
   toilet: "Toilets",
   first_aid: "First aid",
@@ -389,6 +390,13 @@ export function checkPlan(input: unknown): PlanCheck {
     if (!a) errors.push(`Seat block ${b.code} points at unknown area ${b.area}`);
     if (b.level !== undefined && !levels.has(b.level)) errors.push(`Seat block ${b.code} is on level ${b.level}, which isn't in levels`);
     if (b.portal && !markerLabels.has(b.portal)) errors.push(`Seat block ${b.code} enters by "${b.portal}", but no marker has that label`);
+    if (b.stage) {
+      const st = plan.markers.find((m) => m.label === b.stage && m.kind === "stage");
+      if (!st) errors.push(`Seat block ${b.code} faces stage "${b.stage}", but there's no stage marker with that label`);
+      else if (b.layout.type === "arc" && Math.hypot(b.layout.cx - st.x, b.layout.cy - st.y) > 0.5) {
+        warnings.push(`Seat block ${b.code}: its curved rows aren't centred on ${b.stage}`);
+      }
+    }
     if (Array.isArray(b.seatsPerRow) && Array.isArray(b.rows) && b.seatsPerRow.length !== b.rows.length) {
       errors.push(`Seat block ${b.code} lists ${b.rows.length} rows but seat counts for ${b.seatsPerRow.length}`);
     }
@@ -396,6 +404,16 @@ export function checkPlan(input: unknown): PlanCheck {
     for (const s of b.accessible) {
       const [row, seat] = s.split("-");
       if (!row || !findSeat([b], b.code, row, Number(seat))) warnings.push(`Seat block ${b.code}: wheelchair space ${s} isn't a seat in the block`);
+    }
+    const labels = new Set(rowLabels(b));
+    for (const r of b.crossAisleAfter) if (!labels.has(r)) warnings.push(`Seat block ${b.code}: cross aisle after row ${r}, which isn't in the block`);
+    for (const s of b.missing) {
+      const [row, seat] = s.split("-");
+      const ri = rowLabels(b).indexOf(row ?? "");
+      if (ri < 0 || !rowSlots(b, ri).slots.some((x) => x.seat === Number(seat))) warnings.push(`Seat block ${b.code}: no-seat mark ${s} isn't in the block`);
+    }
+    if (a && a.level !== undefined && b.level !== undefined && a.level !== b.level) {
+      errors.push(`Seat block ${b.code} is on level ${b.level}, but area ${a.code} is on level ${a.level}`);
     }
     if (a) {
       const outside = seatsOf(b).filter((p) => !pointInShape(p.x, p.y, a.shape)).length;

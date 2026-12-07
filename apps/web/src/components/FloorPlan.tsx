@@ -21,6 +21,7 @@ const MARKER_ICON: Record<keyof typeof MARKER_KINDS, string> = {
   lift: "🛗",
   escalator: "↗",
   portal: "🚪",
+  stage: "🎤",
   ops_desk: "🧭",
   toilet: "🚻",
   first_aid: "⛑️",

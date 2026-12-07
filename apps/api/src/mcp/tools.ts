@@ -1,6 +1,7 @@
 import { VENUE_LIBRARY, checkPlan, parseTicketCsv, ticketInputSchema, type VenuePlan } from "@layovr/shared";
 import { z } from "zod";
 import type { Ctx, PartnerAuth, Scope } from "../context";
+import * as editLinks from "../services/editLinks";
 import * as events from "../services/events";
 import * as plans from "../services/plans";
 import * as seating from "../services/seating";
@@ -200,7 +201,7 @@ export const TOOLS: ToolDef[] = [
         });
       }
       const e = await events.createEvent(ctx, auth, clean({ ...input, location: input.location ? clean(input.location) : undefined }));
-      return { created: true, eventId: e.id, code: e.code, status: e.status, checklist: e.checklist };
+      return editLinks.withEditor(ctx, auth, e.id, { created: true, eventId: e.id, code: e.code, status: e.status, checklist: e.checklist });
     },
   },
   {
@@ -247,7 +248,23 @@ export const TOOLS: ToolDef[] = [
         return preview(`Replace the plan of "${v.name}"`, r);
       }
       events.requireWrite(auth);
-      return plans.importPlan(ctx, v.id, a.plan, { prune: Boolean(a.prune) });
+      const r = await plans.importPlan(ctx, v.id, a.plan, { prune: Boolean(a.prune) });
+      return r.applied ? editLinks.withEditor(ctx, auth, v.id, r) : r;
+    },
+  },
+  {
+    name: "editor_link",
+    title: "Get a link to edit the plan and seating",
+    description:
+      "A web page where the user can edit this event's venue plan and seat blocks by dragging (and save and publish) without a Layovr login. Share the url with the person doing the seating. It acts as this API key, expires in expiresInDays (default 7) and can be revoked in the dashboard.",
+    write: true,
+    input: { eventId, expiresInDays: z.number().int().min(1).max(30).optional(), confirm },
+    run: async (ctx, auth, a) => {
+      const v = await own(ctx, auth, a.eventId);
+      if (!a.confirm) return preview(`Make a link that lets anyone who has it edit and publish the plan of "${v.name}"`, { expiresInDays: a.expiresInDays ?? 7 });
+      const days = typeof a.expiresInDays === "number" ? a.expiresInDays : undefined;
+      const link = await editLinks.issueLink(ctx, auth, v.id, { days, fresh: true });
+      return { url: link.url, expiresAt: link.expiresAt };
     },
   },
   {

@@ -29,6 +29,8 @@ export const seatLayoutSchema = z.discriminatedUnion("type", [
     w: z.number().positive(),
     h: z.number().positive(),
     front: z.enum(["top", "bottom", "left", "right"]).default("top"),
+    /** Degrees clockwise, turning the whole box about its centre. */
+    rotate: z.number().min(-360).max(360).default(0),
   }),
   /** Curved rows around a stage at (cx, cy): front row at radius r0, back row at r1, from angle a0 to a1. */
   z.object({
@@ -59,8 +61,16 @@ export const seatBlockSchema = z.object({
   firstSeat: z.number().int().min(0).max(1000).default(1),
   /** Which way seat numbers run, as seen by someone sitting facing the stage. */
   numbering: z.enum(["ltr", "rtl"]).default("ltr"),
+  /** Every number (1, 2, 3…), or only odd or only even numbers (1, 3, 5… as in many theatres). */
+  parity: z.enum(["all", "odd", "even"]).default("all"),
   /** Seat numbers that have an aisle straight after them. */
   aisleAfter: z.array(z.number().int()).max(50).default([]),
+  /** Row labels with a cross aisle behind them. */
+  crossAisleAfter: z.array(z.string().trim().toUpperCase().min(1).max(4)).max(50).default([]),
+  /** Seats that don't exist (pillars, camera or sound positions), as "row-seat", e.g. "F-7". The space stays empty. */
+  missing: z.array(z.string().trim().toUpperCase().max(10)).max(500).default([]),
+  /** Label of the stage marker the block faces (several blocks can share one). Curved rows are centred on it. */
+  stage: z.string().max(80).optional(),
   /** Label of the marker (usually a portal) guests enter this block by. */
   portal: z.string().max(80).optional(),
   /** Ticket type sold for this block, e.g. "VIP". Seat moves within a ticket type can be approved automatically. */
@@ -103,45 +113,99 @@ export function seatsInRow(b: Pick<SeatBlock, "seatsPerRow">, rowIndex: number):
   return b.seatsPerRow[rowIndex] ?? b.seatsPerRow[b.seatsPerRow.length - 1] ?? 0;
 }
 
+/** The number of the first seat in each row (moved up to the next odd or even number when the block uses only one). */
+export function firstNumber(b: Pick<SeatBlock, "firstSeat" | "parity">): number {
+  const f = b.firstSeat;
+  if (b.parity === "odd" && f % 2 === 0) return f + 1;
+  if (b.parity === "even" && f % 2 !== 0) return f + 1;
+  return f;
+}
+
+export type RowSlot = {
+  seat: number;
+  /** Position across the row in seat widths from the left end (facing the stage), aisles included. */
+  at: number;
+  missing: boolean;
+};
+
+/** Every seat position in a row, left to right facing the stage, including seats marked missing. */
+export function rowSlots(b: SeatBlock, rowIndex: number): { slots: RowSlot[]; span: number } {
+  const n = seatsInRow(b, rowIndex);
+  const row = rowLabels(b)[rowIndex] ?? "";
+  // Blocks saved before parity, missing and cross aisles existed don't have them: read as the defaults.
+  const step = b.parity === "odd" || b.parity === "even" ? 2 : 1;
+  const first = firstNumber(b);
+  const numbers = Array.from({ length: n }, (_, i) => first + i * step);
+  const leftToRight = b.numbering === "rtl" ? [...numbers].reverse() : numbers;
+  const missing = new Set(b.missing ?? []);
+  const slots: RowSlot[] = [];
+  let at = 0;
+  for (const [i, seat] of leftToRight.entries()) {
+    slots.push({ seat, at, missing: missing.has(`${row}-${seat}`) });
+    const next = leftToRight[i + 1];
+    const aisle =
+      next !== undefined &&
+      ((b.numbering !== "rtl" && b.aisleAfter.includes(seat)) || (b.numbering === "rtl" && b.aisleAfter.includes(next)));
+    at += aisle ? 1.5 : 1;
+  }
+  return { slots, span: Math.max(at - 1, 1) };
+}
+
+/** How far back each row sits, 0..1 from the front, with extra room at cross aisles. */
+function rowDepths(b: SeatBlock): number[] {
+  const rows = rowLabels(b);
+  if (rows.length === 1) return [0.5];
+  const cross = new Set(b.crossAisleAfter ?? []);
+  const at: number[] = [];
+  let pos = 0;
+  rows.forEach((r, i) => {
+    at.push(pos);
+    if (i < rows.length - 1) pos += cross.has(r) ? 1.8 : 1;
+  });
+  return at.map((p) => (p + 0.5) / (pos + 1));
+}
+
 export function seatCount(b: SeatBlock): number {
-  return rowLabels(b).reduce((n, _r, i) => n + seatsInRow(b, i), 0);
+  return rowLabels(b).reduce((n, _r, i) => n + rowSlots(b, i).slots.filter((s) => !s.missing).length, 0);
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Where every seat position (missing ones too) is, for editors that draw the gaps. */
+export function slotsOf(b: SeatBlock): (SeatPos & { missing: boolean })[] {
+  const rows = rowLabels(b);
+  const depths = rowDepths(b);
+  const accessible = new Set(b.accessible);
+  const out: (SeatPos & { missing: boolean })[] = [];
+  rows.forEach((row, ri) => {
+    const { slots, span } = rowSlots(b, ri);
+    const n = slots.length;
+    for (const s of slots) {
+      const across = n === 1 ? 0.5 : 0.04 + 0.92 * (s.at / span);
+      const [x, y] = place(b.layout, across, depths[ri]!);
+      out.push({
+        block: b.code,
+        row,
+        rowIndex: ri,
+        seat: s.seat,
+        x: round2(x),
+        y: round2(y),
+        accessible: accessible.has(`${row}-${s.seat}`),
+        missing: s.missing,
+      });
+    }
+  });
+  return out;
+}
 
 /**
  * Every seat in a block with its position on the plan canvas.
  * Seats are spread evenly across each row, with half a seat's gap at each aisle.
  */
 export function seatsOf(b: SeatBlock): SeatPos[] {
-  const rows = rowLabels(b);
-  const out: SeatPos[] = [];
-  const accessible = new Set(b.accessible);
-  rows.forEach((row, ri) => {
-    const n = seatsInRow(b, ri);
-    // Slots from the left end (facing the stage), with aisle gaps.
-    const numbers = Array.from({ length: n }, (_, i) => b.firstSeat + i);
-    const leftToRight = b.numbering === "ltr" ? numbers : [...numbers].reverse();
-    const slots: number[] = [];
-    let pos = 0;
-    for (const [i, seat] of leftToRight.entries()) {
-      slots.push(pos);
-      const next = leftToRight[i + 1];
-      const aisle =
-        next !== undefined &&
-        ((b.numbering === "ltr" && b.aisleAfter.includes(seat)) || (b.numbering === "rtl" && b.aisleAfter.includes(next)));
-      pos += aisle ? 1.5 : 1;
-    }
-    const span = Math.max(pos - 1, 1);
-    // 0..1 across the row from the left end, 0..1 from the front row back.
-    const depth = rows.length === 1 ? 0.5 : (ri + 0.5) / rows.length;
-    leftToRight.forEach((seat, i) => {
-      const across = n === 1 ? 0.5 : 0.04 + 0.92 * (slots[i]! / span);
-      const [x, y] = place(b.layout, across, depth);
-      out.push({ block: b.code, row, rowIndex: ri, seat, x: round2(x), y: round2(y), accessible: accessible.has(`${row}-${seat}`) });
-    });
-  });
-  return out;
+  return slotsOf(b)
+    .filter((s) => !s.missing)
+    .map(({ missing: _m, ...s }) => s);
 }
 
 /** A point in the layout: `across` 0..1 from the left end (facing the stage), `depth` 0..1 from the front. */
@@ -151,6 +215,10 @@ function place(l: SeatLayout, across: number, depth: number): [number, number] {
     const angle = l.a1 - (l.a1 - l.a0) * across;
     return polar(l.cx, l.cy, l.r0 + (l.r1 - l.r0) * depth, angle);
   }
+  return turn(l, boxPoint(l, across, depth));
+}
+
+function boxPoint(l: Extract<SeatLayout, { type: "rows" }>, across: number, depth: number): [number, number] {
   const { x, y, w, h } = l;
   switch (l.front) {
     case "top": // facing up: left is west
@@ -164,19 +232,30 @@ function place(l: SeatLayout, across: number, depth: number): [number, number] {
   }
 }
 
+/** Turns `p` clockwise by `deg` degrees about (cx, cy). */
+export function rotatePoint([px, py]: [number, number], cx: number, cy: number, deg: number): [number, number] {
+  if (!deg) return [px, py];
+  const a = (deg * Math.PI) / 180;
+  const dx = px - cx;
+  const dy = py - cy;
+  return [cx + dx * Math.cos(a) - dy * Math.sin(a), cy + dx * Math.sin(a) + dy * Math.cos(a)];
+}
+
+/** A point in an unrotated rows box, turned by the box's rotation. */
+function turn(l: Extract<SeatLayout, { type: "rows" }>, p: [number, number]): [number, number] {
+  return rotatePoint(p, l.x + l.w / 2, l.y + l.h / 2, l.rotate ?? 0);
+}
+
 /** Where the stage is, for drawing a block: the arc centre, or the middle of the front edge. */
 export function stagePoint(l: SeatLayout): [number, number] {
   if (l.type === "arc") return [l.cx, l.cy];
-  switch (l.front) {
-    case "top":
-      return [l.x + l.w / 2, l.y];
-    case "bottom":
-      return [l.x + l.w / 2, l.y + l.h];
-    case "left":
-      return [l.x, l.y + l.h / 2];
-    case "right":
-      return [l.x + l.w, l.y + l.h / 2];
-  }
+  return turn(l, boxPoint(l, 0.5, 0));
+}
+
+/** Where a block's stage is: its stage marker when it's connected to one, otherwise the middle of its front. */
+export function blockStage(b: Pick<SeatBlock, "layout" | "stage">, markers: { kind: string; label: string; x: number; y: number }[]): [number, number] {
+  const m = b.stage ? markers.find((x) => x.kind === "stage" && x.label === b.stage) : undefined;
+  return m ? [m.x, m.y] : stagePoint(b.layout);
 }
 
 export const normRow = (row: string) => row.trim().toUpperCase();
@@ -187,7 +266,8 @@ export function findSeat(blocks: SeatBlock[], block: string, row: string, seat: 
   if (!b) return null;
   const ri = rowLabels(b).indexOf(normRow(row));
   if (ri < 0) return null;
-  if (seat < b.firstSeat || seat >= b.firstSeat + seatsInRow(b, ri)) return null;
+  const slot = rowSlots(b, ri).slots.find((s) => s.seat === seat);
+  if (!slot || slot.missing) return null;
   const pos = seatsOf(b).find((p) => p.rowIndex === ri && p.seat === seat);
   return pos ? { block: b, pos } : null;
 }
@@ -199,8 +279,14 @@ export function seatProblem(blocks: SeatBlock[], block: string, row: string, sea
   const rows = rowLabels(b);
   const ri = rows.indexOf(normRow(row));
   if (ri < 0) return `Block ${b.code} has rows ${rows[0]}–${rows[rows.length - 1]}, not "${row}"`;
-  const n = seatsInRow(b, ri);
-  if (seat < b.firstSeat || seat >= b.firstSeat + n) return `Row ${rows[ri]} in block ${b.code} has seats ${b.firstSeat}–${b.firstSeat + n - 1}`;
+  const { slots } = rowSlots(b, ri);
+  const slot = slots.find((s) => s.seat === seat);
+  if (slot?.missing) return `Row ${rows[ri]} in block ${b.code} has no seat ${seat} (marked as no seat on the plan)`;
+  if (!slot) {
+    const nums = slots.map((s) => s.seat);
+    const kind = b.parity === "odd" || b.parity === "even" ? `${b.parity} seats` : "seats";
+    return `Row ${rows[ri]} in block ${b.code} has ${kind} ${Math.min(...nums)}–${Math.max(...nums)}`;
+  }
   return null;
 }
 
@@ -212,21 +298,21 @@ const ordinal = (n: number) => {
 
 /** Where in its row a seat is: from the nearer end or aisle, facing the stage. */
 export function seatInRow(b: SeatBlock, rowIndex: number, seat: number): string {
-  const n = seatsInRow(b, rowIndex);
-  const numbers = Array.from({ length: n }, (_, i) => b.firstSeat + i);
-  const leftToRight = b.numbering === "ltr" ? numbers : [...numbers].reverse();
-  const i = leftToRight.indexOf(seat);
-  // Segments between aisles, left to right.
-  const breaks = new Set<number>();
-  leftToRight.forEach((s, k) => {
-    const next = leftToRight[k + 1];
-    if (next === undefined) return;
-    if ((b.numbering === "ltr" && b.aisleAfter.includes(s)) || (b.numbering === "rtl" && b.aisleAfter.includes(next))) breaks.add(k);
+  // Count real seats only; an aisle splits the row into segments.
+  const { slots } = rowSlots(b, rowIndex);
+  const real: { seat: number; breakAfter: boolean }[] = [];
+  slots.forEach((s, k) => {
+    const next = slots[k + 1];
+    const aisle = next !== undefined && next.at - s.at > 1;
+    if (!s.missing) real.push({ seat: s.seat, breakAfter: aisle });
+    else if (aisle && real.length) real[real.length - 1]!.breakAfter = true;
   });
+  const n = real.length;
+  const i = real.findIndex((s) => s.seat === seat);
   let start = 0;
-  for (let k = 0; k < i; k++) if (breaks.has(k)) start = k + 1;
+  for (let k = 0; k < i; k++) if (real[k]!.breakAfter) start = k + 1;
   let end = n - 1;
-  for (let k = n - 2; k >= i; k--) if (breaks.has(k)) end = k;
+  for (let k = n - 2; k >= i; k--) if (real[k]!.breakAfter) end = k;
   const fromLeft = i - start + 1;
   const fromRight = end - i + 1;
   const leftEdge = start === 0 ? "left-hand end of the row" : "aisle on your left";

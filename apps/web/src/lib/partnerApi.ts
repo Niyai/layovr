@@ -1,5 +1,6 @@
 import type { Product, SeatRef, SeatRequest, StaffRole, Vendor, VenuePlan } from "@layovr/shared";
 import { QueryClient, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * Partner dashboard data: typed calls to /api/partner/* with React Query.
@@ -19,7 +20,7 @@ export class PartnerApiError extends Error {
   }
 }
 
-export async function papi<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function papi<T>(path: string, init: { method?: string; body?: unknown; keepalive?: boolean } = {}): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${path}`, {
@@ -27,6 +28,7 @@ export async function papi<T>(path: string, init: { method?: string; body?: unkn
       headers: init.body === undefined ? {} : { "Content-Type": "application/json" },
       credentials: "same-origin",
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init.keepalive ? { keepalive: true } : {}),
     });
   } catch {
     throw new PartnerApiError(0, "No connection. Check your internet and try again.");
@@ -61,6 +63,9 @@ export type EventSummary = {
   deliveryMode: "own_runners" | "layovr_runners";
   runnerRequest: { status: "none" | "requested" | "approved" | "declined"; runnersNeeded: number | null; note: string | null; reply: string | null };
   counts: { areas: number; spots: number; vendors: number; items: number; staff: number; orders: number };
+  /** New-event wizard step to resume at; null once setup is finished. */
+  setupStep: number | null;
+  hasPlanDraft: boolean;
 };
 
 export type EventDetail = EventSummary & {
@@ -83,6 +88,7 @@ export type TicketList = {
   tickets: {
     id: string;
     number: string;
+    barcode: string | null;
     name: string;
     tier: string | null;
     seat: SeatRef;
@@ -151,6 +157,19 @@ export type PlanSaveResult = {
   deactivatedSpots?: number;
 };
 
+/** The plan being edited: the autosaved draft, or the live plan when there's none. */
+export type DraftState = {
+  plan: VenuePlan;
+  hasDraft: boolean;
+  savedAt: string | null;
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  /** Tickets whose seat isn't in this plan. */
+  unmatchedTickets: number;
+};
+export type DraftSaveResult = DraftState & { published: boolean; removedAreas?: number; removedSpots?: number; deactivatedSpots?: number };
+
 /* ------------------------------------------------------------------ queries */
 
 export const useMe = () =>
@@ -172,6 +191,8 @@ export const useEvent = (id: string) =>
   useQuery({ queryKey: ["events", id], queryFn: () => papi<EventDetail>(`/partner/events/${id}`) });
 export const usePlan = (id: string) =>
   useQuery({ queryKey: ["events", id, "plan"], queryFn: () => papi<VenuePlan>(`/partner/events/${id}/plan`) });
+export const usePlanDraft = (id: string) =>
+  useQuery({ queryKey: ["events", id, "draft"], queryFn: () => papi<DraftState>(`/partner/events/${id}/plan/draft`) });
 export const useVendors = (id: string) =>
   useQuery({ queryKey: ["events", id, "vendors"], queryFn: () => papi<TeamVendor[]>(`/partner/events/${id}/vendors`) });
 export const useStaff = (id: string) =>
@@ -195,3 +216,113 @@ export const useDemoLogins = () =>
     queryFn: () => papi<{ label: string; email: string; password: string }[]>("/partner/demo-logins"),
     staleTime: Infinity,
   });
+
+/* ------------------------------------------------------------------ autosave */
+
+export type SaveStatus =
+  | { state: "idle" }
+  | { state: "pending" | "saving" }
+  | { state: "saved"; result: DraftSaveResult }
+  | { state: "error"; message: string };
+
+/**
+ * Saves plan edits as they happen: waits for a pause in editing, sends one save
+ * at a time, retries when the connection drops, and sends anything still
+ * waiting when the editor closes or the page is left.
+ */
+export function usePlanAutosave(eventId: string, link?: { token: string }) {
+  const [status, setStatus] = useState<SaveStatus>({ state: "idle" });
+  const pending = useRef<VenuePlan | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const busy = useRef(false);
+  // The dashboard saves as the signed-in partner; the editor page saves through its link.
+  const path = link ? `/edit/${link.token}/plan` : `/partner/events/${eventId}/plan/draft`;
+  const draftKey = link ? ["edit", link.token] : ["events", eventId, "draft"];
+
+  const flush = useCallback(async () => {
+    clearTimeout(timer.current);
+    if (busy.current || !pending.current) return;
+    const plan = pending.current;
+    pending.current = null;
+    busy.current = true;
+    setStatus({ state: "saving" });
+    try {
+      const result = await papi<DraftSaveResult>(path, { method: "PUT", body: plan });
+      queryClient.setQueryData<DraftState>(draftKey, (d) => ({ ...d, ...result }));
+      if (!link) {
+        if (result.published) void refresh(["events", eventId, "plan"], ["events"]);
+        else queryClient.setQueryData<EventDetail>(["events", eventId], (e) => (e ? { ...e, hasPlanDraft: true } : e));
+      }
+      setStatus({ state: "saved", result });
+    } catch (e) {
+      // Keep the newest edit; try again shortly (unless the plan itself was refused).
+      pending.current ??= plan;
+      const status = e instanceof PartnerApiError ? e.status : 0;
+      setStatus({ state: "error", message: e instanceof Error ? e.message : String(e) });
+      if (status === 0 || status >= 500) timer.current = setTimeout(() => void flush(), 5000);
+      else pending.current = null;
+    } finally {
+      busy.current = false;
+    }
+    if (pending.current) void flush();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventId, path]);
+
+  const save = useCallback(
+    (plan: VenuePlan) => {
+      pending.current = plan;
+      // Other tabs that open the plan next start from this edit.
+      queryClient.setQueryData<DraftState>(draftKey, (d) => (d ? { ...d, plan } : d));
+      setStatus({ state: "pending" });
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void flush(), 700);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [eventId, flush, path],
+  );
+
+  useEffect(() => {
+    const leaving = () => {
+      if (!pending.current) return;
+      void papi(path, { method: "PUT", body: pending.current, keepalive: true }).catch(() => undefined);
+      pending.current = null;
+    };
+    const warn = (e: BeforeUnloadEvent) => {
+      if (pending.current || busy.current) e.preventDefault();
+    };
+    window.addEventListener("pagehide", leaving);
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("pagehide", leaving);
+      window.removeEventListener("beforeunload", warn);
+      // Closing the editor (switching tabs): save what's left now.
+      void flush();
+    };
+  }, [flush, path]);
+
+  return { status, save, flush };
+}
+
+/* ------------------------------------------------------------------ editor links */
+
+export type EditLink = {
+  id: string;
+  url: string;
+  expiresAt: string;
+  createdBy: string;
+  embedOrigins: string[];
+  embedHtml: string;
+  revoked: boolean;
+  lastUsedAt: string | null;
+};
+
+/** What the editor page (/edit/<token>) loads: the event, the link, and the plan being edited. */
+export type EditSession = DraftState & {
+  event: { id: string; code: string; name: string; status: EventDetail["status"] };
+  link: { expiresAt: string; createdBy: string; embedOrigins: string[] };
+};
+
+export const useEditSession = (token: string) =>
+  useQuery({ queryKey: ["edit", token], queryFn: () => papi<EditSession>(`/edit/${token}`), staleTime: Infinity, refetchOnWindowFocus: false });
+export const useEditLinks = (eventId: string) =>
+  useQuery({ queryKey: ["events", eventId, "editor-links"], queryFn: () => papi<EditLink[]>(`/partner/events/${eventId}/editor-links`) });
