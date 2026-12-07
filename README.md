@@ -112,6 +112,52 @@ Without `FLW_SECRET_KEY`, checkout runs in demo mode (no money moves).
 Schema: `apps/api/src/db/migrations/`. What's next (headless API, MCP,
 hardware): [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md).
 
+## Deploy (Hostinger web hosting + Supabase)
+
+Production runs as **one Node process** (`scripts/serve.mjs`): the website and the
+API together, `/api/*` to the API and everything else to the website. That fits
+hosts that run a single Node app, such as Hostinger's Premium/Business web hosting.
+The database is Postgres elsewhere (a free Supabase project works).
+
+```sh
+npm run build:prod   # website build as a request handler (NITRO_PRESET=node-middleware)
+npm run start:prod   # node scripts/serve.mjs, on $PORT
+```
+
+**Hostinger** (hPanel → Websites → Add website → Node.js web app → import the GitHub repo):
+
+| Setting | Value |
+| --- | --- |
+| Framework | Other |
+| Root directory | `./` |
+| Node version | 22.x |
+| Package manager | npm |
+| Build command | `npm run build:prod` |
+| Entry file | `scripts/serve.mjs` |
+| Auto-deployment | on (every push to `main` redeploys) |
+
+**Environment variables** (Hostinger → the app → Environment variables):
+
+| Name | Value |
+| --- | --- |
+| `DATABASE_URL` | Supabase → Connect → **Session pooler** URI (IPv4; port 5432) |
+| `SESSION_SECRET` | `openssl rand -hex 32` |
+| `PUBLIC_APP_URL` | `https://tendant.tech` |
+| `SHOW_DEMO_PINS` | `true` while the site is staging with demo data; remove for a real launch |
+| `SEED_ON_EMPTY` | leave unset for staging (loads the demo); `false` for a real launch |
+| `GEO_USER_AGENT` | `Tendant/0.1 (https://tendant.tech)` |
+| `FLW_SECRET_KEY`, `FLW_SECRET_HASH` | Flutterwave keys; without them checkout runs in demo mode |
+| `VITE_GOOGLE_MAPS_API_KEY`, `VITE_GOOGLE_MAPS_MAP_ID` | optional; build-time, so redeploy after changing |
+
+`NODE_ENV` is set to production by `scripts/serve.mjs`; don't set it on Hostinger
+(the build needs the dev tools it would skip). Hostinger stops any request after
+120 s, so live-update streams end themselves after 100 s and browsers reconnect.
+
+**Domain** (bought at Namecheap): in Hostinger, connect `tendant.tech` to the app
+and note the IP it gives; in Namecheap → Domain List → Manage → Advanced DNS, set an
+`A` record for `@` to that IP and a `CNAME` for `www` to `tendant.tech`. HTTPS is
+issued by Hostinger once DNS points there (minutes to a few hours).
+
 ## Not built yet
 
 SMS/WhatsApp order links, QR print PDF export beyond `/admin/print`, service

@@ -1,26 +1,7 @@
 import { serve } from "@hono/node-server";
-import { createApp } from "./app";
-import { openDb } from "./db/client";
-import { migrate } from "./db/migrate";
-import { isEmpty, seed } from "./db/seed";
-import { loadEnv } from "./lib/env";
-import { flutterwave } from "./lib/flutterwave";
+import { startApi } from "./start";
 
-const env = loadEnv();
-const db = await openDb({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
-
-const applied = await migrate(db);
-if (applied.length) console.info(`[db] applied ${applied.join(", ")}`);
-if (env.seedOnEmpty && (await isEmpty(db))) {
-  await seed(db);
-  console.info("[db] seeded demo data");
-}
-
-const app = createApp({
-  db,
-  env,
-  gateway: env.flwSecretKey ? flutterwave(env.flwSecretKey) : null,
-});
+const { app, db, env } = await startApi();
 
 serve({ fetch: app.fetch, port: env.port }, (info) => {
   console.info(

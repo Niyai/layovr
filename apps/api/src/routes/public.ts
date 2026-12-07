@@ -66,10 +66,14 @@ export function publicRoutes(r: Router, ctx: Ctx) {
           }, 150);
         });
         stream.onAbort(off);
-        await stream.writeSSE({ event: "ready", data: "1" });
-        while (!stream.aborted) {
-          await stream.sleep(25_000);
-          await stream.writeSSE({ event: "ping", data: "" });
+        // Browsers reconnect 1 s after the stream ends; "ready" makes them refetch.
+        await stream.writeSSE({ event: "ready", data: "1", retry: 1000 });
+        // End each stream after 100 s: hosts such as Hostinger cut requests at 120 s,
+        // and a clean close reconnects faster than a cut one.
+        const until = Date.now() + 100_000;
+        while (!stream.aborted && Date.now() < until) {
+          await stream.sleep(Math.min(25_000, until - Date.now()));
+          if (!stream.aborted && Date.now() < until) await stream.writeSSE({ event: "ping", data: "" });
         }
         off();
       }),
